@@ -389,13 +389,29 @@ async def analyze_symbol(
 
     candles = result["bars"]
 
-    # Do not calculate indicators from incomplete history.
-    if result.get("next_page_token"):
+    
+    # A pagination token does not automatically mean
+    # the latest indicator window is incomplete.
+    # Verify the returned candles are sufficiently recent.
+    if not candles:
+        raise HTTPException(
+            422,
+            "No historical candles available"
+        )
+
+    latest_stamp = dt.datetime.fromisoformat(
+        candles[-1]["timestamp"]
+    )
+
+    age = dt.datetime.now(UTC) - latest_stamp
+
+    if age > dt.timedelta(days=7):
         raise HTTPException(
             503,
-            "Historical data is paginated; "
-            "complete data required for analysis"
+            "Historical candles are stale; "
+            "analysis unavailable"
         )
+
 
     if len(candles) < 51:
         raise HTTPException(
