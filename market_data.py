@@ -128,3 +128,119 @@ async def bars(symbol: str = Query(..., min_length=1, max_length=8),
         "window_end": effective_end.isoformat(),
         "note": "IEX is not consolidated market coverage. This response may be partial if next_page_token is set. No trades or database writes.",
     }
+
+# EDGE Apex v0.8B.1 — Dynamic Market Universe
+# Read-only asset discovery. No orders or database writes.
+
+ASSETS_URL = "https://paper-api.alpaca.markets/v2/assets"
+
+
+@router.get("/universe")
+async def market_universe(
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    key = os.getenv("APCA_API_KEY_ID", "")
+    secret = os.getenv("APCA_API_SECRET_KEY", "")
+
+    if not key or not secret:
+        raise HTTPException(
+            503, "Alpaca credentials missing"
+        )
+
+    headers = {
+        "APCA-API-KEY-ID": key,
+        "APCA-API-SECRET-KEY": secret,
+        "Accept": "application/json",
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.get(
+                ASSETS_URL,
+                params={
+                    "status": "active",
+                    "asset_class": "us_equity",
+                },
+                headers=headers,
+            )
+    except httpx.RequestError:
+        log.exception("Asset discovery failed")
+        raise HTTPException(
+            503, "Asset directory unavailable"
+        )
+
+    if response.status_code >= 400:
+        log.warning(
+            "Alpaca asset directory HTTP %s",
+            response.status_code,
+        )
+        raise HTTPException(
+            502, "Asset directory request failed"
+        )
+
+    try:
+        assets = response.json()
+        if not isinstance(assets, list):
+            raise ValueError("Unexpected asset response")
+
+        eligible = []
+
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+
+            if asset.get("status") != "active":
+                continue
+
+            if asset.get("class") != "us_equity":
+                continue
+
+            if not asset.get("tradable", False):
+                continue
+
+            symbol = asset.get("symbol")
+            if not isinstance(symbol, str) or not symbol:
+                continue
+
+            eligible.append({
+                "symbol": symbol,
+                "name": asset.get("name", ""),
+                "exchange": asset.get("exchange"),
+                "fractionable": asset.get(
+                    "fractionable", False
+                ),
+                "shortable": asset.get(
+                    "shortable", False
+                ),
+            })
+
+        eligible.sort(key=lambda item: item["symbol"])
+
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(
+            502, "Invalid asset directory response"
+        )
+
+    page = eligible[offset:offset + limit]
+
+    return {
+        "version": "0.8B.1",
+        "provider": "alpaca",
+        "market": "us_equity",
+        "read_only": True,
+        "total_eligible": len(eligible),
+        "returned": len(page),
+        "offset": offset,
+        "limit": limit,
+        "next_offset": (
+            offset + limit
+            if offset + limit < len(eligible)
+            else None
+        ),
+        "assets": page,
+        "note": (
+            "Discovery only. No trading, scanning, "
+            "orders, or database writes."
+        ),
+    }
