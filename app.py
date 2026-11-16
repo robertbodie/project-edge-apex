@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from fastapi import FastAPI, HTTPException, Header, Depends, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-
+from market_data import router as market_data_router
 VERSION = "0.7.1"
 PAPER_URL = "https://paper-api.alpaca.markets"
 BASE_DIR = Path(__file__).resolve().parent
