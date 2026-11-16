@@ -13,6 +13,9 @@ from fastapi import APIRouter, HTTPException, Query
 
 from technical_analysis import analyze_bars
 
+from technical_analysis import analyze_bars
+from opportunity_scoring import score_opportunities
+
 log = logging.getLogger("edge-apex.market-data")
 router = APIRouter(prefix="/api/market-data", tags=["market-data"])
 WATCHLIST = ("SPY", "QQQ", "IWM", "AAPL", "NVDA", "MSFT", "TSLA")
@@ -419,10 +422,13 @@ async def analyze_symbol(
             "Insufficient historical candles for analysis"
         )
 
+    
     try:
         indicators = analyze_bars(candles)
+        opportunities = score_opportunities(indicators)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
+
 
     return {
         "version": "0.8B.3",
