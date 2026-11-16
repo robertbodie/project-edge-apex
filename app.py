@@ -38,6 +38,11 @@ def token_check(x_edge_token: Optional[str] = Header(None)):
         raise HTTPException(401, "Valid EDGE approval token required")
     return True
 
+app.include_router(
+    market_data_router,
+    dependencies=[Depends(token_check)]
+)
+
 
 def database_connection():
     url = os.getenv("DATABASE_URL", "").strip()
