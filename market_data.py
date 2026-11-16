@@ -45,77 +45,183 @@ def watchlist():
             "provider": "alpaca", "feed": "iex", "read_only": True}
 
 
+
+# EDGE Apex v0.8B.2
+# Dynamic, validated, read-only historical market data.
+
 @router.get("/bars")
-async def bars(symbol: str = Query(..., min_length=1, max_length=8),
-               timeframe: str = Query("1Day"),
-               limit: int = Query(100, ge=1, le=500),
-               end: Optional[dt.datetime] = Query(None)):
+async def bars(
+    symbol: str = Query(..., min_length=1, max_length=32),
+    timeframe: str = Query("1Day"),
+    limit: int = Query(100, ge=1, le=500),
+    end: Optional[dt.datetime] = Query(None),
+):
     symbol = symbol.strip().upper()
-    if symbol not in WATCHLIST:
-        raise HTTPException(422, "Symbol is not in the v0.8A watchlist")
+
+    if not symbol or not all(
+        ch.isascii() and (ch.isalnum() or ch in ".-")
+        for ch in symbol
+    ):
+        raise HTTPException(422, "Invalid symbol format")
+
     if timeframe not in ("1Day", "1Hour", "15Min"):
-        raise HTTPException(422, "Supported timeframes: 1Day, 1Hour, 15Min")
+        raise HTTPException(
+            422, "Supported timeframes: 1Day, 1Hour, 15Min"
+        )
+
     if end is not None and end.tzinfo is None:
-        raise HTTPException(422, "End timestamp must include a timezone")
+        raise HTTPException(
+            422, "End timestamp must include a timezone"
+        )
 
     key = os.getenv("APCA_API_KEY_ID", "")
     secret = os.getenv("APCA_API_SECRET_KEY", "")
+
     if not key or not secret:
-        raise HTTPException(503, "Alpaca market-data credentials missing")
+        raise HTTPException(
+            503, "Alpaca credentials missing"
+        )
 
     now = dt.datetime.now(UTC)
-    effective_end = end.astimezone(UTC) if end is not None else now
-    if effective_end > now:
-        raise HTTPException(422, "End timestamp cannot be in the future")
+    effective_end = end.astimezone(UTC) if end else now
 
-    # A finite window makes history requests predictable. The limits below
-    # are deliberately generous; pagination is needed for larger histories.
-    lookback_days = {"1Day": 540, "1Hour": 90, "15Min": 30}[timeframe]
-    start = effective_end - dt.timedelta(days=lookback_days)
-    params = {
-        "symbols": symbol,
-        "timeframe": timeframe,
-        "start": start.isoformat(),
-        "end": effective_end.isoformat(),
-        "limit": limit,
-        "feed": "iex",
-        "adjustment": "raw",
-        "sort": "asc",
-    }
+    if effective_end > now:
+        raise HTTPException(
+            422, "End timestamp cannot be in the future"
+        )
+
+    lookback_days = {
+        "1Day": 540,
+        "1Hour": 90,
+        "15Min": 30,
+    }[timeframe]
+
+    start = effective_end - dt.timedelta(
+        days=lookback_days
+    )
+
     headers = {
         "APCA-API-KEY-ID": key,
         "APCA-API-SECRET-KEY": secret,
         "Accept": "application/json",
     }
 
+    # Validate the symbol against Alpaca's asset directory.
+    # This does not submit any trading requests.
+    asset_url = (
+        "https://paper-api.alpaca.markets/v2/assets/"
+        + symbol
+    )
+
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
-            response = await client.get(DATA_URL, params=params, headers=headers)
+            asset_response = await client.get(
+                asset_url,
+                headers=headers,
+            )
+
+            if asset_response.status_code == 404:
+                raise HTTPException(
+                    422, "Symbol not found in Alpaca"
+                )
+
+            if asset_response.status_code >= 400:
+                log.warning(
+                    "Alpaca asset lookup HTTP %s",
+                    asset_response.status_code,
+                )
+                raise HTTPException(
+                    503, "Asset validation unavailable"
+                )
+
+            try:
+                asset = asset_response.json()
+                if not isinstance(asset, dict):
+                    raise ValueError("Invalid asset")
+            except (ValueError, TypeError):
+                raise HTTPException(
+                    502, "Invalid asset lookup response"
+                )
+
+            if (
+                asset.get("class") != "us_equity"
+                or asset.get("status") != "active"
+                or not asset.get("tradable", False)
+                or asset.get("symbol", "").upper() != symbol
+            ):
+                raise HTTPException(
+                    422, "Symbol is not an eligible US equity"
+                )
+
+            params = {
+                "symbols": symbol,
+                "timeframe": timeframe,
+                "start": start.isoformat(),
+                "end": effective_end.isoformat(),
+                "limit": limit,
+                "feed": "iex",
+                "adjustment": "raw",
+                "sort": "desc",
+            }
+
+            response = await client.get(
+                DATA_URL,
+                params=params,
+                headers=headers,
+            )
+
     except httpx.RequestError:
-        log.exception("Alpaca historical bars request failed")
-        raise HTTPException(503, "Market-data provider unavailable")
+        log.exception("Market data request failed")
+        raise HTTPException(
+            503, "Alpaca provider unavailable"
+        )
 
     if response.status_code >= 400:
-        # Only status is logged; no credentials, provider body, or request URL.
-        log.warning("Alpaca market-data HTTP %s", response.status_code)
-        if response.status_code in (401, 403):
-            raise HTTPException(502, "Alpaca market-data access denied; check provider credentials and feed permissions")
-        if response.status_code == 422:
-            raise HTTPException(502, "Alpaca rejected historical request parameters")
+        log.warning(
+            "Alpaca market data HTTP %s",
+            response.status_code,
+        )
+
         if response.status_code == 429:
-            raise HTTPException(503, "Alpaca market-data rate limit reached")
-        raise HTTPException(502, f"Market-data provider returned HTTP {response.status_code}")
+            raise HTTPException(
+                503, "Alpaca rate limit reached"
+            )
+
+        if response.status_code in (401, 403):
+            raise HTTPException(
+                502, "Alpaca data access denied"
+            )
+
+        raise HTTPException(
+            502,
+            f"Market-data provider returned HTTP "
+            f"{response.status_code}",
+        )
 
     try:
         payload = response.json()
-        raw_bars = payload.get("bars", {}).get(symbol, [])
+        raw_bars = payload.get(
+            "bars", {}
+        ).get(symbol, [])
+
         if not isinstance(raw_bars, list):
-            raise ValueError("bars not a list")
+            raise ValueError("Invalid bars list")
+
         parsed = [parse_bar(item) for item in raw_bars]
+
+        # Return candles in chronological order,
+        # even though the provider request is newest-first.
+        parsed.sort(
+            key=lambda item: item["timestamp"]
+        )
+
     except (ValueError, TypeError, AttributeError):
-        raise HTTPException(502, "Invalid historical candle response")
+        raise HTTPException(
+            502, "Invalid historical candle response"
+        )
 
     return {
+        "version": "0.8B.2",
         "symbol": symbol,
         "timeframe": timeframe,
         "feed": "iex",
@@ -123,10 +229,22 @@ async def bars(symbol: str = Query(..., min_length=1, max_length=8),
         "read_only": True,
         "count": len(parsed),
         "bars": parsed,
-        "next_page_token": payload.get("next_page_token"),
+        "next_page_token": payload.get(
+            "next_page_token"
+        ),
         "window_start": start.isoformat(),
         "window_end": effective_end.isoformat(),
-        "note": "IEX is not consolidated market coverage. This response may be partial if next_page_token is set. No trades or database writes.",
+        "first_bar": (
+            parsed[0]["timestamp"] if parsed else None
+        ),
+        "latest_bar": (
+            parsed[-1]["timestamp"] if parsed else None
+        ),
+        "note": (
+            "IEX-only historical data. "
+            "Provider pagination may apply. "
+            "No trading or database writes."
+        ),
     }
 
 # EDGE Apex v0.8B.1 — Dynamic Market Universe
