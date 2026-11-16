@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Header, Depends, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from market_data import router as market_data_router
-VERSION = "0.7.1"
+VERSION = "0.8.0"
 PAPER_URL = "https://paper-api.alpaca.markets"
 BASE_DIR = Path(__file__).resolve().parent
 RISK_PER_TRADE = 0.005
