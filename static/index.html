@@ -1,627 +1,730 @@
 
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport"
-    content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#090e19">
-  <title>EDGE Apex | Paper Trading</title>
-
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #090e19;
-      --panel: #141d2e;
-      --border: #2a3850;
-      --text: #f0f5ff;
-      --muted: #93a4bc;
-      --green: #32dc9a;
-      --red: #ff657b;
-      --blue: #5d9eff;
-    }
-
-    * { box-sizing: border-box; }
-
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont,
-        "Segoe UI", sans-serif;
-      line-height: 1.5;
-    }
-
-    .container {
-      max-width: 950px;
-      margin: auto;
-      padding: 20px 15px 50px;
-    }
-
-    header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: 24px;
-    }
-
-    h1 {
-      font-size: 26px;
-      margin: 0;
-      letter-spacing: 1px;
-    }
-
-    h2 {
-      font-size: 17px;
-      margin: 0 0 16px;
-    }
-
-    p { color: var(--muted); }
-
-    .subtitle {
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    .badge {
-      color: var(--green);
-      border: 1px solid var(--green);
-      border-radius: 20px;
-      padding: 5px 10px;
-      font-size: 11px;
-      white-space: nowrap;
-    }
-
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 12px;
-    }
-
-    .panel {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 18px;
-      margin-bottom: 15px;
-    }
-
-    .metric {
-      background: #0d1524;
-      padding: 15px;
-      border-radius: 10px;
-    }
-
-    .label {
-      color: var(--muted);
-      font-size: 12px;
-    }
-
-    .value {
-      font-size: 22px;
-      font-weight: 700;
-      margin-top: 5px;
-      overflow-wrap: anywhere;
-    }
-
-    input {
-      width: 100%;
-      background: #0b1321;
-      color: white;
-      border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 13px;
-      font-size: 16px;
-      margin: 8px 0 12px;
-    }
-
-    button {
-      border: 0;
-      background: var(--blue);
-      color: #07101e;
-      font-size: 14px;
-      font-weight: 700;
-      border-radius: 9px;
-      padding: 13px 16px;
-      cursor: pointer;
-      min-height: 44px;
-    }
-
-    button:disabled {
-      opacity: .4;
-      cursor: not-allowed;
-    }
-
-    button.secondary {
-      background: #293a52;
-      color: white;
-    }
-
-    .buttons {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-    }
-
-    .green { color: var(--green); }
-    .red { color: var(--red); }
-    .muted { color: var(--muted); }
-
-    .row {
-      display: flex;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 9px 0;
-      border-bottom: 1px solid var(--border);
-      overflow-wrap: anywhere;
-    }
-
-    .row:last-child { border: 0; }
-
-    .log {
-      background: #090f1a;
-      border-radius: 9px;
-      padding: 12px;
-      max-height: 260px;
-      overflow-y: auto;
-      font-family: monospace;
-      font-size: 12px;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-    }
-
-    .notice {
-      border-left: 3px solid var(--blue);
-      padding: 10px 12px;
-      background: #101b2b;
-      font-size: 12px;
-      color: var(--muted);
-      margin-bottom: 15px;
-    }
-
-    @media(max-width: 480px) {
-      .container { padding: 15px 12px; }
-      .panel { padding: 15px; }
-      h1 { font-size: 23px; }
-      .value { font-size: 19px; }
-      .grid { gap: 8px; }
-      .metric { padding: 12px; }
-      button { flex: 1; }
-    }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#090d16">
+<title>EDGE Apex v0.6</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #090d16;
+  --panel: #131b2b;
+  --border: #293449;
+  --text: #f0f5ff;
+  --muted: #96a5bd;
+  --green: #36e2a0;
+  --red: #ff7182;
+  --blue: #64a8ff;
+  --yellow: #ffca6b;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 -apple-system,
+    BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+header {
+  padding: 18px 16px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.logo {
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 1px;
+}
+.logo span { color: var(--green); }
+.subtitle { color: var(--muted); font-size: 11px; }
+.badge {
+  display: inline-block;
+  padding: 5px 9px;
+  border: 1px solid var(--green);
+  border-radius: 20px;
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 700;
+}
+.badge.warn {
+  color: var(--yellow);
+  border-color: var(--yellow);
+}
+main {
+  max-width: 1200px;
+  margin: auto;
+  padding: 16px;
+}
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 17px;
+  margin-bottom: 15px;
+}
+h2 {
+  margin: 0 0 14px;
+  font-size: 16px;
+}
+h3 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.small { color: var(--muted); font-size: 12px; }
+.controls {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+input, button {
+  border-radius: 9px;
+  padding: 12px;
+  font: inherit;
+}
+input {
+  background: #0b1220;
+  color: white;
+  border: 1px solid var(--border);
+  width: 100%;
+  min-width: 0;
+}
+button {
+  background: var(--green);
+  color: #07140f;
+  border: 0;
+  font-weight: 800;
+  cursor: pointer;
+}
+button.secondary {
+  background: #26344a;
+  color: white;
+}
+button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.metric {
+  background: #0c1422;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  min-width: 0;
+}
+.metric .value {
+  font-size: clamp(17px, 4vw, 26px);
+  font-weight: 800;
+  overflow-wrap: anywhere;
+  margin-top: 5px;
+}
+.green { color: var(--green); }
+.red { color: var(--red); }
+.yellow { color: var(--yellow); }
+.blue { color: var(--blue); }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  white-space: nowrap;
+}
+th, td {
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--border);
+}
+th {
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.scroll { overflow-x: auto; }
+.empty {
+  color: var(--muted);
+  padding: 16px 0;
+}
+.alert {
+  padding: 12px;
+  background: #302519;
+  border: 1px solid #78532a;
+  color: var(--yellow);
+  border-radius: 9px;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.ok {
+  padding: 12px;
+  background: #10291f;
+  border: 1px solid #236d50;
+  border-radius: 9px;
+  color: var(--green);
+}
+.error {
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+.statusline {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+footer {
+  text-align: center;
+  color: var(--muted);
+  font-size: 11px;
+  padding: 25px;
+}
+@media(min-width: 750px) {
+  .grid { grid-template-columns: repeat(4, 1fr); }
+  main { padding: 24px; }
+}
+</style>
 </head>
-
 <body>
-  <main class="container">
 
-    <header>
-      <div>
-        <h1>EDGE <span class="green">APEX</span></h1>
-        <div class="subtitle">
-          AutoPilot Exit | Mobile Command Center
-        </div>
-      </div>
-      <span class="badge">PAPER ONLY</span>
-    </header>
+<header>
+  <div>
+    <div class="logo">EDGE <span>APEX</span></div>
+    <div class="subtitle">Trading Intelligence · v0.6</div>
+  </div>
+  <div>
+    <div class="badge">PAPER ONLY</div>
+    <div class="badge warn">AUTOPILOT OFF</div>
+  </div>
+</header>
 
-    <div class="notice">
-      Research and simulated trading only.
-      Trading actions are disabled during
-      initial security and connection testing.
+<main>
+
+<section class="panel">
+  <h2>Secure Connection</h2>
+  <div class="controls">
+    <input
+      id="token"
+      type="password"
+      autocomplete="off"
+      placeholder="Enter EDGE approval token"
+      aria-label="EDGE approval token"
+    >
+    <button id="connectBtn">Connect Account</button>
+    <button id="refreshBtn" class="secondary">
+      Refresh All
+    </button>
+  </div>
+  <div id="connection" class="statusline">
+    Enter your approval token to connect.
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Paper Account Overview</h2>
+  <div class="grid">
+    <div class="metric">
+      <div class="small">Total Equity</div>
+      <div class="value" id="equity">--</div>
     </div>
+    <div class="metric">
+      <div class="small">Cash Available</div>
+      <div class="value" id="cash">--</div>
+    </div>
+    <div class="metric">
+      <div class="small">Buying Power</div>
+      <div class="value" id="buyingPower">--</div>
+    </div>
+    <div class="metric">
+      <div class="small">Change vs Last Equity</div>
+      <div class="value" id="dailyChange">--</div>
+    </div>
+  </div>
+  <div id="accountStatus" class="statusline">
+    Account not loaded.
+  </div>
+</section>
 
-    <section class="panel">
-      <h2>Broker Connection</h2>
+<section class="panel">
+  <h2>Live Broker Positions</h2>
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Symbol</th>
+          <th>Qty</th>
+          <th>Entry</th>
+          <th>Current</th>
+          <th>Value</th>
+          <th>Unrealized P/L</th>
+        </tr>
+      </thead>
+      <tbody id="positionsBody">
+        <tr><td colspan="6" class="empty">
+          Connect to load positions.
+        </td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div id="positionsStatus" class="statusline"></div>
+</section>
 
-      <label for="token" class="label">
-        EDGE approval token
-      </label>
+<section class="panel">
+  <h2>Recent Broker Orders</h2>
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Symbol</th>
+          <th>Side</th>
+          <th>Type</th>
+          <th>Qty</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="ordersBody">
+        <tr><td colspan="5" class="empty">
+          Connect to load orders.
+        </td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="statusline">
+    Recent broker orders only. This is not a complete
+    order history.
+  </div>
+</section>
 
-      <input
-        type="password"
-        id="token"
-        placeholder="Enter your private EDGE token"
-        autocomplete="off"
-      >
+<section class="panel">
+  <h2>Broker Reconciliation</h2>
+  <p class="small">
+    Compare Alpaca positions and open orders with
+    EDGE's PostgreSQL trade records.
+    This check never changes broker orders.
+  </p>
+  <button id="reconcileBtn" class="secondary">
+    Run Read-Only Reconciliation
+  </button>
+  <div id="reconcileResults" style="margin-top:14px">
+    <div class="empty">No reconciliation run yet.</div>
+  </div>
+</section>
 
-      <div class="buttons">
-        <button id="connectBtn">
-          Check Account
-        </button>
-        <button class="secondary" id="refreshBtn">
-          Refresh
-        </button>
-      </div>
+<section class="panel">
+  <h2>System Status</h2>
+  <div class="grid">
+    <div class="metric">
+      <div class="small">Trading</div>
+      <div class="value yellow">LOCKED</div>
+    </div>
+    <div class="metric">
+      <div class="small">AutoPilot</div>
+      <div class="value yellow">OFF</div>
+    </div>
+    <div class="metric">
+      <div class="small">Database</div>
+      <div class="value blue" id="database">--</div>
+    </div>
+    <div class="metric">
+      <div class="small">Backend</div>
+      <div class="value blue" id="backend">--</div>
+    </div>
+  </div>
+  <div id="systemMessage" class="statusline">
+    System status not loaded.
+  </div>
+</section>
 
-      <p id="connectionStatus" class="muted"
-         aria-live="polite">
-        Not connected
-      </p>
-    </section>
+<section class="panel">
+  <h2>Risk Configuration</h2>
+  <p class="small">
+    Planned strategy parameters. These are informational
+    while execution is disabled.
+  </p>
+  <div class="grid">
+    <div class="metric">
+      <div class="small">Risk / Trade</div>
+      <div class="value">0.5%</div>
+    </div>
+    <div class="metric">
+      <div class="small">Max Positions</div>
+      <div class="value">3</div>
+    </div>
+    <div class="metric">
+      <div class="small">Daily Loss Limit</div>
+      <div class="value">2%</div>
+    </div>
+    <div class="metric">
+      <div class="small">Max Hold</div>
+      <div class="value">5 Days</div>
+    </div>
+  </div>
+</section>
 
-    <section class="panel">
-      <h2>Paper Account Overview</h2>
+</main>
 
-      <div class="grid">
-        <div class="metric">
-          <div class="label">Account Equity</div>
-          <div class="value" id="equity">--</div>
-        </div>
+<footer>
+  EDGE Apex v0.6 · Alpaca Paper Trading<br>
+  Monitoring only · Not a live trading system
+</footer>
 
-        <div class="metric">
-          <div class="label">Cash Available</div>
-          <div class="value" id="cash">--</div>
-        </div>
+<script>
+"use strict";
 
-        <div class="metric">
-          <div class="label">Buying Power</div>
-          <div class="value" id="buyingPower">--</div>
-        </div>
+const $ = id => document.getElementById(id);
 
-        <div class="metric">
-          <div class="label">Account Status</div>
-          <div class="value" id="accountStatus">--</div>
-        </div>
-      </div>
-    </section>
+let approvalToken = "";
+let busy = false;
 
-    <section class="panel">
-      <h2>Risk Management</h2>
+function money(value) {
+  if (value === null || value === undefined ||
+      value === "") return "--";
 
-      <div class="row">
-        <span class="muted">Risk per trade</span>
-        <strong>0.5%</strong>
-      </div>
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "--";
 
-      <div class="row">
-        <span class="muted">Maximum positions</span>
-        <strong>3</strong>
-      </div>
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD"
+  }).format(n);
+}
 
-      <div class="row">
-        <span class="muted">Daily loss limit</span>
-        <strong>2%</strong>
-      </div>
+function number(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toLocaleString() : "--";
+}
 
-      <div class="row">
-        <span class="muted">Maximum holding period</span>
-        <strong>5 trading days</strong>
-      </div>
+function text(id, value) {
+  $(id).textContent = String(value ?? "--");
+}
 
-      <div class="row">
-        <span class="muted">Initial stop reference</span>
-        <strong>2 x ATR</strong>
-      </div>
+function cell(row, value, className = "") {
+  const td = document.createElement("td");
+  td.textContent = String(value ?? "--");
+  if (className) td.className = className;
+  row.appendChild(td);
+}
 
-      <p class="subtitle">
-        Displayed configuration defaults.
-        Backend enforcement is not yet verified.
-      </p>
-    </section>
+function emptyRow(body, count, message) {
+  body.replaceChildren();
+  const tr = document.createElement("tr");
+  const td = document.createElement("td");
+  td.colSpan = count;
+  td.className = "empty";
+  td.textContent = message;
+  tr.appendChild(td);
+  body.appendChild(tr);
+}
 
-    <section class="panel">
-      <h2>Trade Command</h2>
+function errorMessage(error) {
+  return error instanceof Error
+    ? error.message
+    : String(error);
+}
 
-      <label for="ticker" class="label">
-        Stock ticker
-      </label>
+async function request(path, method = "GET") {
+  if (!approvalToken) {
+    throw new Error("Enter your EDGE approval token.");
+  }
 
-      <input
-        type="text"
-        id="ticker"
-        placeholder="Example: AAPL"
-        maxlength="10"
-        autocapitalize="characters"
-      >
-
-      <div class="buttons">
-        <button disabled>
-          Review & Approve Paper Buy
-        </button>
-        <button class="secondary" disabled>
-          Pause New Entries
-        </button>
-        <button class="secondary" disabled>
-          Resume AutoPilot
-        </button>
-      </div>
-
-      <p class="subtitle">
-        Trading controls are intentionally
-        disabled until backend security,
-        order handling, and protective stops
-        are verified.
-      </p>
-    </section>
-
-    <section class="panel">
-      <h2>AutoPilot Status</h2>
-      <div class="row">
-        <span class="muted">Backend state</span>
-        <strong id="autopilotStatus">Not verified</strong>
-      </div>
-      <div class="row">
-        <span class="muted">Last update</span>
-        <strong id="lastUpdate">--</strong>
-      </div>
-    </section>
-
-    <section class="panel">
-      <h2>Positions & Trade Lifecycle</h2>
-      <div id="positions" class="muted">
-        No position data loaded.
-      </div>
-    </section>
-
-    <section class="panel">
-      <h2>System Event Log</h2>
-      <div id="logs" class="log"
-           aria-live="polite">
-        Dashboard initialized.
-      </div>
-    </section>
-
-    <p class="subtitle">
-      EDGE Apex Stage 1 | Alpaca paper trading.
-      A healthy dashboard does not establish
-      that automated exits are safe or active.
-    </p>
-
-  </main>
-
-  <script>
-    "use strict";
-
-    const $ = id => document.getElementById(id);
-
-    const money = value => {
-      if (value === null ||
-          value === undefined ||
-          value === "") return "--";
-
-      const n = Number(value);
-      if (!Number.isFinite(n)) return "--";
-
-      return new Intl.NumberFormat("en-US", {
-        style: "currency",
-        currency: "USD"
-      }).format(n);
-    };
-
-    // Token is held only in page memory.
-    // It is not written to localStorage.
-    let approvalToken = "";
-
-    function log(message) {
-      const timestamp =
-        new Date().toLocaleTimeString();
-
-      const line =
-        "[" + timestamp + "] " + message;
-
-      const logBox = $("logs");
-
-      logBox.textContent =
-        line + "\n" + logBox.textContent;
+  const response = await fetch(path, {
+    method,
+    cache: "no-store",
+    headers: {
+      "Accept": "application/json",
+      "X-Edge-Token": approvalToken
     }
+  });
 
-    function setConnection(message, success) {
-      const el = $("connectionStatus");
-      el.textContent = message;
-      el.className = success ? "green" : "red";
+  if (!response.ok) {
+    throw new Error(
+      "HTTP " + response.status + " from " + path
+    );
+  }
+
+  return await response.json();
+}
+
+function showAccount(data) {
+  const a = data.account || {};
+
+  text("equity", money(a.equity));
+  text("cash", money(a.cash));
+  text("buyingPower", money(a.buying_power));
+
+  const equity = Number(a.equity);
+  const last = Number(a.last_equity);
+  const change = equity - last;
+
+  if (Number.isFinite(change) &&
+      Number.isFinite(equity) &&
+      Number.isFinite(last)) {
+    text("dailyChange", money(change));
+    $("dailyChange").className =
+      "value " + (change >= 0 ? "green" : "red");
+  } else {
+    text("dailyChange", "--");
+  }
+
+  text("accountStatus",
+    "Broker account: " + (a.status || "Unknown")
+  );
+}
+
+function showPositions(positions) {
+  const body = $("positionsBody");
+
+  if (!Array.isArray(positions) || !positions.length) {
+    emptyRow(
+      body, 6, "No open Alpaca paper positions."
+    );
+    text("positionsStatus", "0 open positions");
+    return;
+  }
+
+  body.replaceChildren();
+
+  for (const p of positions) {
+    const tr = document.createElement("tr");
+    const pnl = Number(p.unrealized_pl);
+
+    cell(tr, p.symbol);
+    cell(tr, p.qty);
+    cell(tr, money(p.avg_entry_price));
+    cell(tr, money(p.current_price));
+    cell(tr, money(p.market_value));
+    cell(
+      tr,
+      money(p.unrealized_pl),
+      Number.isFinite(pnl)
+        ? (pnl >= 0 ? "green" : "red")
+        : ""
+    );
+
+    body.appendChild(tr);
+  }
+
+  text(
+    "positionsStatus",
+    positions.length + " open broker position(s)"
+  );
+}
+
+function showOrders(orders) {
+  const body = $("ordersBody");
+
+  if (!Array.isArray(orders) || !orders.length) {
+    emptyRow(
+      body, 5, "No recent broker orders."
+    );
+    return;
+  }
+
+  body.replaceChildren();
+
+  for (const o of orders) {
+    const tr = document.createElement("tr");
+
+    cell(tr, o.symbol);
+    cell(tr, o.side);
+    cell(tr, o.type);
+    cell(tr, o.qty);
+    cell(tr, o.status);
+
+    body.appendChild(tr);
+  }
+}
+
+function addNotice(container, message, cls) {
+  const div = document.createElement("div");
+  div.className = cls;
+  div.textContent = message;
+  container.appendChild(div);
+}
+
+function showReconciliation(data) {
+  const box = $("reconcileResults");
+  box.replaceChildren();
+
+  const counts = document.createElement("div");
+  counts.className = "small";
+  counts.textContent =
+    "Broker positions: " +
+    (data.broker_position_count ?? "--") +
+    " | Open orders: " +
+    (data.broker_open_order_count ?? "--") +
+    " | EDGE active records: " +
+    (data.local_active_trade_count ?? "--");
+
+  box.appendChild(counts);
+
+  const groups = [
+    ["Untracked positions", data.untracked_positions],
+    ["Missing broker positions", data.missing_broker_positions],
+    [
+      "Positions without visible stops",
+      data.positions_without_visible_stop
+    ]
+  ];
+
+  let issues = 0;
+
+  for (const [label, items] of groups) {
+    if (Array.isArray(items) && items.length) {
+      issues++;
+      addNotice(
+        box,
+        label + ": " + items.join(", "),
+        "alert"
+      );
     }
+  }
 
-    async function apiRequest(path) {
-      const headers = {
-        "Accept": "application/json"
-      };
+  const warnings = Array.isArray(data.warnings)
+    ? data.warnings
+    : [];
 
-      if (approvalToken) {
-        headers["X-Edge-Token"] =
-          approvalToken;
-      }
+  for (const warning of warnings) {
+    addNotice(box, warning, "alert");
+  }
 
-      const controller = new AbortController();
-      const timeout = setTimeout(
-        () => controller.abort(), 15000
+  if (!issues && !warnings.length) {
+    addNotice(
+      box,
+      "No discrepancies detected in this snapshot. " +
+      "This does not guarantee stop protection.",
+      "ok"
+    );
+  }
+
+  addNotice(
+    box,
+    "Diagnostic only. Review any flagged position " +
+    "directly in Alpaca.",
+    "statusline"
+  );
+}
+
+async function refreshAll() {
+  if (busy) return;
+
+  busy = true;
+  $("connectBtn").disabled = true;
+  $("refreshBtn").disabled = true;
+
+  text("connection", "Loading account and broker data...");
+
+  try {
+    const [account, orders, status] =
+      await Promise.all([
+        request("/api/account"),
+        request("/api/orders"),
+        request("/api/status")
+      ]);
+
+    showAccount(account);
+    showPositions(account.positions || []);
+    showOrders(orders.orders || []);
+
+    text("database", status.database || "--");
+    text("backend", status.version || "--");
+
+    text(
+      "systemMessage",
+      "Trading: " +
+      (status.trading_enabled ? "ENABLED" : "DISABLED") +
+      " | AutoPilot: " +
+      (status.autopilot_enabled ? "ENABLED" : "DISABLED")
+    );
+
+    text(
+      "connection",
+      "Connected successfully · Last refreshed " +
+      new Date().toLocaleTimeString()
+    );
+
+  } catch (err) {
+    text(
+      "connection",
+      "Connection failed: " + errorMessage(err)
+    );
+    $("connection").className = "statusline error";
+
+  } finally {
+    busy = false;
+    $("connectBtn").disabled = false;
+    $("refreshBtn").disabled = false;
+  }
+}
+
+$("connectBtn").addEventListener("click", () => {
+  approvalToken = $("token").value.trim();
+
+  // Token stays in memory, not browser storage.
+  $("token").value = "";
+
+  if (!approvalToken) {
+    text("connection", "Approval token required.");
+    return;
+  }
+
+  $("connection").className = "statusline";
+  refreshAll();
+});
+
+$("refreshBtn").addEventListener("click", () => {
+  if (!approvalToken) {
+    text(
+      "connection",
+      "Connect with your approval token first."
+    );
+    return;
+  }
+
+  $("connection").className = "statusline";
+  refreshAll();
+});
+
+$("reconcileBtn").addEventListener(
+  "click",
+  async () => {
+    const btn = $("reconcileBtn");
+    btn.disabled = true;
+
+    text(
+      "reconcileResults",
+      "Checking broker positions and orders..."
+    );
+
+    try {
+      const result = await request(
+        "/api/reconcile",
+        "POST"
       );
 
-      try {
-        const response = await fetch(path, {
-          method: "GET",
-          headers,
-          cache: "no-store",
-          signal: controller.signal
-        });
+      showReconciliation(result);
 
-        if (!response.ok) {
-          throw new Error(
-            "HTTP " + response.status +
-            " from " + path
-          );
-        }
+    } catch (err) {
+      const box = $("reconcileResults");
+      box.replaceChildren();
 
-        return await response.json();
-      } finally {
-        clearTimeout(timeout);
-      }
+      addNotice(
+        box,
+        "Reconciliation failed: " +
+        errorMessage(err),
+        "error"
+      );
+
+    } finally {
+      btn.disabled = false;
     }
+  }
+);
+</script>
 
-    function resetAccount() {
-      $("equity").textContent = "--";
-      $("cash").textContent = "--";
-      $("buyingPower").textContent = "--";
-      $("accountStatus").textContent = "--";
-    }
-
-    async function checkAccount() {
-      approvalToken = $("token").value.trim();
-
-      if (!approvalToken) {
-        setConnection(
-          "Enter your EDGE approval token.",
-          false
-        );
-        return;
-      }
-
-      $("connectBtn").disabled = true;
-      $("connectBtn").textContent =
-        "Connecting...";
-
-      try {
-        const data =
-          await apiRequest("/api/account");
-
-        // Supports direct Alpaca account JSON
-        // and responses wrapped in "account".
-        const account = data.account || data;
-
-        if (!account ||
-            account.equity === undefined ||
-            account.status === undefined) {
-          throw new Error(
-            "Unexpected account response format"
-          );
-        }
-
-        $("equity").textContent =
-          money(account.equity);
-
-        $("cash").textContent =
-          money(account.cash);
-
-        $("buyingPower").textContent =
-          money(account.buying_power);
-
-        $("accountStatus").textContent =
-          String(account.status);
-
-        setConnection(
-          "Account data received",
-          true
-        );
-
-        log("Paper account response received.");
-
-        await refreshStatus();
-      } catch (error) {
-        resetAccount();
-        setConnection(
-          "Connection failed: " + error.message,
-          false
-        );
-        log("Account request failed: " +
-          error.message);
-      } finally {
-        $("connectBtn").disabled = false;
-        $("connectBtn").textContent =
-          "Check Account";
-      }
-    }
-
-    function renderPositions(items) {
-      const container = $("positions");
-      container.replaceChildren();
-
-      if (!Array.isArray(items)) {
-        container.textContent =
-          "Position data unavailable.";
-        return;
-      }
-
-      if (items.length === 0) {
-        container.textContent =
-          "No tracked positions.";
-        return;
-      }
-
-      for (const position of items) {
-        const row = document.createElement("div");
-        row.className = "row";
-
-        const symbol = document.createElement("span");
-        symbol.textContent = String(
-          position.symbol ||
-          position.ticker ||
-          "Unknown"
-        );
-
-        const detail = document.createElement("strong");
-        detail.textContent =
-          "Qty: " + String(
-            position.qty ??
-            position.quantity ??
-            "--"
-          );
-
-        row.append(symbol, detail);
-        container.appendChild(row);
-      }
-    }
-
-    async function refreshStatus() {
-      if (!approvalToken) {
-        log("Enter your token before refreshing.");
-        return;
-      }
-
-      try {
-        const data =
-          await apiRequest("/api/status");
-
-        // Actual backend response schema
-        // must be confirmed against app.py.
-        const state =
-          data.autopilot_status ??
-          data.autopilot ??
-          data.status ??
-          "Response received";
-
-        $("autopilotStatus").textContent =
-          typeof state === "object"
-            ? "Status available"
-            : String(state);
-
-        $("lastUpdate").textContent =
-          new Date().toLocaleTimeString();
-
-        const positions =
-          data.positions ??
-          data.trades;
-
-        if (positions !== undefined) {
-          renderPositions(positions);
-        }
-
-        log("Backend status refreshed.");
-      } catch (error) {
-        $("autopilotStatus").textContent =
-          "Unavailable";
-
-        log("Status request failed: " +
-          error.message);
-      }
-    }
-
-    $("connectBtn").addEventListener(
-      "click", checkAccount
-    );
-
-    $("refreshBtn").addEventListener(
-      "click", refreshStatus
-    );
-
-    $("token").addEventListener(
-      "keydown", event => {
-        if (event.key === "Enter") {
-          checkAccount();
-        }
-      }
-    );
-
-    log("Frontend JavaScript loaded.");
-  </script>
 </body>
 </html>
