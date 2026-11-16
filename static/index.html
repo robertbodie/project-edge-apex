@@ -1,24 +1,627 @@
-EDGE APEX
-AutoPilot Exit · Mobile command center
-PAPER ONLY
-Research and paper execution only. No live-money capability. AutoPilot requires an always-on backend; closing your browser is fine, but stopping the server stops monitoring.
-Broker connection
-Private EDGE approval token
-Stored only in this page's memory, not browser storage.
-Check account
-Not connected
-Trade controls
-Stock ticker
-0.5% equity risk · max 3 positions · 5 trading-day hold · 2% daily circuit breaker · 2×ATR initial stop
-Review & approve paper buy
-Pause new entriesResume
-AutoPilot status
-Loading…
-Exit monitoring continues when new entries are paused.
-RefreshReconcile now
-Positions & trade lifecycle
-No trades yet
-System event log
-No events yet
 
-Not a real-time quote service. Paper orders may fill at different prices than references. Native broker-side stop orders can slip or fail to execute at the trigger price. Market holidays are not yet excluded from the 5-day clock; verify before relying on timed exits.
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport"
+    content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090e19">
+  <title>EDGE Apex | Paper Trading</title>
+
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090e19;
+      --panel: #141d2e;
+      --border: #2a3850;
+      --text: #f0f5ff;
+      --muted: #93a4bc;
+      --green: #32dc9a;
+      --red: #ff657b;
+      --blue: #5d9eff;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont,
+        "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 950px;
+      margin: auto;
+      padding: 20px 15px 50px;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    h1 {
+      font-size: 26px;
+      margin: 0;
+      letter-spacing: 1px;
+    }
+
+    h2 {
+      font-size: 17px;
+      margin: 0 0 16px;
+    }
+
+    p { color: var(--muted); }
+
+    .subtitle {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .badge {
+      color: var(--green);
+      border: 1px solid var(--green);
+      border-radius: 20px;
+      padding: 5px 10px;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      margin-bottom: 15px;
+    }
+
+    .metric {
+      background: #0d1524;
+      padding: 15px;
+      border-radius: 10px;
+    }
+
+    .label {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .value {
+      font-size: 22px;
+      font-weight: 700;
+      margin-top: 5px;
+      overflow-wrap: anywhere;
+    }
+
+    input {
+      width: 100%;
+      background: #0b1321;
+      color: white;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 13px;
+      font-size: 16px;
+      margin: 8px 0 12px;
+    }
+
+    button {
+      border: 0;
+      background: var(--blue);
+      color: #07101e;
+      font-size: 14px;
+      font-weight: 700;
+      border-radius: 9px;
+      padding: 13px 16px;
+      cursor: pointer;
+      min-height: 44px;
+    }
+
+    button:disabled {
+      opacity: .4;
+      cursor: not-allowed;
+    }
+
+    button.secondary {
+      background: #293a52;
+      color: white;
+    }
+
+    .buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .green { color: var(--green); }
+    .red { color: var(--red); }
+    .muted { color: var(--muted); }
+
+    .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 0;
+      border-bottom: 1px solid var(--border);
+      overflow-wrap: anywhere;
+    }
+
+    .row:last-child { border: 0; }
+
+    .log {
+      background: #090f1a;
+      border-radius: 9px;
+      padding: 12px;
+      max-height: 260px;
+      overflow-y: auto;
+      font-family: monospace;
+      font-size: 12px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .notice {
+      border-left: 3px solid var(--blue);
+      padding: 10px 12px;
+      background: #101b2b;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 15px;
+    }
+
+    @media(max-width: 480px) {
+      .container { padding: 15px 12px; }
+      .panel { padding: 15px; }
+      h1 { font-size: 23px; }
+      .value { font-size: 19px; }
+      .grid { gap: 8px; }
+      .metric { padding: 12px; }
+      button { flex: 1; }
+    }
+  </style>
+</head>
+
+<body>
+  <main class="container">
+
+    <header>
+      <div>
+        <h1>EDGE <span class="green">APEX</span></h1>
+        <div class="subtitle">
+          AutoPilot Exit | Mobile Command Center
+        </div>
+      </div>
+      <span class="badge">PAPER ONLY</span>
+    </header>
+
+    <div class="notice">
+      Research and simulated trading only.
+      Trading actions are disabled during
+      initial security and connection testing.
+    </div>
+
+    <section class="panel">
+      <h2>Broker Connection</h2>
+
+      <label for="token" class="label">
+        EDGE approval token
+      </label>
+
+      <input
+        type="password"
+        id="token"
+        placeholder="Enter your private EDGE token"
+        autocomplete="off"
+      >
+
+      <div class="buttons">
+        <button id="connectBtn">
+          Check Account
+        </button>
+        <button class="secondary" id="refreshBtn">
+          Refresh
+        </button>
+      </div>
+
+      <p id="connectionStatus" class="muted"
+         aria-live="polite">
+        Not connected
+      </p>
+    </section>
+
+    <section class="panel">
+      <h2>Paper Account Overview</h2>
+
+      <div class="grid">
+        <div class="metric">
+          <div class="label">Account Equity</div>
+          <div class="value" id="equity">--</div>
+        </div>
+
+        <div class="metric">
+          <div class="label">Cash Available</div>
+          <div class="value" id="cash">--</div>
+        </div>
+
+        <div class="metric">
+          <div class="label">Buying Power</div>
+          <div class="value" id="buyingPower">--</div>
+        </div>
+
+        <div class="metric">
+          <div class="label">Account Status</div>
+          <div class="value" id="accountStatus">--</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Risk Management</h2>
+
+      <div class="row">
+        <span class="muted">Risk per trade</span>
+        <strong>0.5%</strong>
+      </div>
+
+      <div class="row">
+        <span class="muted">Maximum positions</span>
+        <strong>3</strong>
+      </div>
+
+      <div class="row">
+        <span class="muted">Daily loss limit</span>
+        <strong>2%</strong>
+      </div>
+
+      <div class="row">
+        <span class="muted">Maximum holding period</span>
+        <strong>5 trading days</strong>
+      </div>
+
+      <div class="row">
+        <span class="muted">Initial stop reference</span>
+        <strong>2 x ATR</strong>
+      </div>
+
+      <p class="subtitle">
+        Displayed configuration defaults.
+        Backend enforcement is not yet verified.
+      </p>
+    </section>
+
+    <section class="panel">
+      <h2>Trade Command</h2>
+
+      <label for="ticker" class="label">
+        Stock ticker
+      </label>
+
+      <input
+        type="text"
+        id="ticker"
+        placeholder="Example: AAPL"
+        maxlength="10"
+        autocapitalize="characters"
+      >
+
+      <div class="buttons">
+        <button disabled>
+          Review & Approve Paper Buy
+        </button>
+        <button class="secondary" disabled>
+          Pause New Entries
+        </button>
+        <button class="secondary" disabled>
+          Resume AutoPilot
+        </button>
+      </div>
+
+      <p class="subtitle">
+        Trading controls are intentionally
+        disabled until backend security,
+        order handling, and protective stops
+        are verified.
+      </p>
+    </section>
+
+    <section class="panel">
+      <h2>AutoPilot Status</h2>
+      <div class="row">
+        <span class="muted">Backend state</span>
+        <strong id="autopilotStatus">Not verified</strong>
+      </div>
+      <div class="row">
+        <span class="muted">Last update</span>
+        <strong id="lastUpdate">--</strong>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Positions & Trade Lifecycle</h2>
+      <div id="positions" class="muted">
+        No position data loaded.
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>System Event Log</h2>
+      <div id="logs" class="log"
+           aria-live="polite">
+        Dashboard initialized.
+      </div>
+    </section>
+
+    <p class="subtitle">
+      EDGE Apex Stage 1 | Alpaca paper trading.
+      A healthy dashboard does not establish
+      that automated exits are safe or active.
+    </p>
+
+  </main>
+
+  <script>
+    "use strict";
+
+    const $ = id => document.getElementById(id);
+
+    const money = value => {
+      if (value === null ||
+          value === undefined ||
+          value === "") return "--";
+
+      const n = Number(value);
+      if (!Number.isFinite(n)) return "--";
+
+      return new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: "USD"
+      }).format(n);
+    };
+
+    // Token is held only in page memory.
+    // It is not written to localStorage.
+    let approvalToken = "";
+
+    function log(message) {
+      const timestamp =
+        new Date().toLocaleTimeString();
+
+      const line =
+        "[" + timestamp + "] " + message;
+
+      const logBox = $("logs");
+
+      logBox.textContent =
+        line + "\n" + logBox.textContent;
+    }
+
+    function setConnection(message, success) {
+      const el = $("connectionStatus");
+      el.textContent = message;
+      el.className = success ? "green" : "red";
+    }
+
+    async function apiRequest(path) {
+      const headers = {
+        "Accept": "application/json"
+      };
+
+      if (approvalToken) {
+        headers["X-Edge-Token"] =
+          approvalToken;
+      }
+
+      const controller = new AbortController();
+      const timeout = setTimeout(
+        () => controller.abort(), 15000
+      );
+
+      try {
+        const response = await fetch(path, {
+          method: "GET",
+          headers,
+          cache: "no-store",
+          signal: controller.signal
+        });
+
+        if (!response.ok) {
+          throw new Error(
+            "HTTP " + response.status +
+            " from " + path
+          );
+        }
+
+        return await response.json();
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    function resetAccount() {
+      $("equity").textContent = "--";
+      $("cash").textContent = "--";
+      $("buyingPower").textContent = "--";
+      $("accountStatus").textContent = "--";
+    }
+
+    async function checkAccount() {
+      approvalToken = $("token").value.trim();
+
+      if (!approvalToken) {
+        setConnection(
+          "Enter your EDGE approval token.",
+          false
+        );
+        return;
+      }
+
+      $("connectBtn").disabled = true;
+      $("connectBtn").textContent =
+        "Connecting...";
+
+      try {
+        const data =
+          await apiRequest("/api/account");
+
+        // Supports direct Alpaca account JSON
+        // and responses wrapped in "account".
+        const account = data.account || data;
+
+        if (!account ||
+            account.equity === undefined ||
+            account.status === undefined) {
+          throw new Error(
+            "Unexpected account response format"
+          );
+        }
+
+        $("equity").textContent =
+          money(account.equity);
+
+        $("cash").textContent =
+          money(account.cash);
+
+        $("buyingPower").textContent =
+          money(account.buying_power);
+
+        $("accountStatus").textContent =
+          String(account.status);
+
+        setConnection(
+          "Account data received",
+          true
+        );
+
+        log("Paper account response received.");
+
+        await refreshStatus();
+      } catch (error) {
+        resetAccount();
+        setConnection(
+          "Connection failed: " + error.message,
+          false
+        );
+        log("Account request failed: " +
+          error.message);
+      } finally {
+        $("connectBtn").disabled = false;
+        $("connectBtn").textContent =
+          "Check Account";
+      }
+    }
+
+    function renderPositions(items) {
+      const container = $("positions");
+      container.replaceChildren();
+
+      if (!Array.isArray(items)) {
+        container.textContent =
+          "Position data unavailable.";
+        return;
+      }
+
+      if (items.length === 0) {
+        container.textContent =
+          "No tracked positions.";
+        return;
+      }
+
+      for (const position of items) {
+        const row = document.createElement("div");
+        row.className = "row";
+
+        const symbol = document.createElement("span");
+        symbol.textContent = String(
+          position.symbol ||
+          position.ticker ||
+          "Unknown"
+        );
+
+        const detail = document.createElement("strong");
+        detail.textContent =
+          "Qty: " + String(
+            position.qty ??
+            position.quantity ??
+            "--"
+          );
+
+        row.append(symbol, detail);
+        container.appendChild(row);
+      }
+    }
+
+    async function refreshStatus() {
+      if (!approvalToken) {
+        log("Enter your token before refreshing.");
+        return;
+      }
+
+      try {
+        const data =
+          await apiRequest("/api/status");
+
+        // Actual backend response schema
+        // must be confirmed against app.py.
+        const state =
+          data.autopilot_status ??
+          data.autopilot ??
+          data.status ??
+          "Response received";
+
+        $("autopilotStatus").textContent =
+          typeof state === "object"
+            ? "Status available"
+            : String(state);
+
+        $("lastUpdate").textContent =
+          new Date().toLocaleTimeString();
+
+        const positions =
+          data.positions ??
+          data.trades;
+
+        if (positions !== undefined) {
+          renderPositions(positions);
+        }
+
+        log("Backend status refreshed.");
+      } catch (error) {
+        $("autopilotStatus").textContent =
+          "Unavailable";
+
+        log("Status request failed: " +
+          error.message);
+      }
+    }
+
+    $("connectBtn").addEventListener(
+      "click", checkAccount
+    );
+
+    $("refreshBtn").addEventListener(
+      "click", refreshStatus
+    );
+
+    $("token").addEventListener(
+      "keydown", event => {
+        if (event.key === "Enter") {
+          checkAccount();
+        }
+      }
+    );
+
+    log("Frontend JavaScript loaded.");
+  </script>
+</body>
+</html>
