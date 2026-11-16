@@ -11,6 +11,8 @@ from typing import Optional
 import httpx
 from fastapi import APIRouter, HTTPException, Query
 
+from technical_analysis import analyze_bars
+
 log = logging.getLogger("edge-apex.market-data")
 router = APIRouter(prefix="/api/market-data", tags=["market-data"])
 WATCHLIST = ("SPY", "QQQ", "IWM", "AAPL", "NVDA", "MSFT", "TSLA")
@@ -360,5 +362,61 @@ async def market_universe(
         "note": (
             "Discovery only. No trading, scanning, "
             "orders, or database writes."
+        ),
+    }
+
+# EDGE Apex v0.8B.3 — Technical analysis endpoint
+# Uses existing authenticated, read-only market data.
+
+@router.get("/analyze")
+async def analyze_symbol(
+    symbol: str = Query(..., min_length=1, max_length=32),
+    timeframe: str = Query("1Day"),
+):
+    if timeframe != "1Day":
+        raise HTTPException(
+            422,
+            "Technical analysis currently supports 1Day only"
+        )
+
+    # Reuse the existing validated market-data endpoint.
+    result = await bars(
+        symbol=symbol,
+        timeframe=timeframe,
+        limit=100,
+        end=None,
+    )
+
+    candles = result["bars"]
+
+    # Do not calculate indicators from incomplete history.
+    if result.get("next_page_token"):
+        raise HTTPException(
+            503,
+            "Historical data is paginated; "
+            "complete data required for analysis"
+        )
+
+    if len(candles) < 51:
+        raise HTTPException(
+            422,
+            "Insufficient historical candles for analysis"
+        )
+
+    try:
+        indicators = analyze_bars(candles)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+    return {
+        "version": "0.8B.3",
+        "symbol": symbol.strip().upper(),
+        "timeframe": timeframe,
+        "read_only": True,
+        "feed": result["feed"],
+        "indicators": indicators,
+        "note": (
+            "Technical analysis only. "
+            "No trading, orders, or database writes."
         ),
     }
