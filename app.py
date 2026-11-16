@@ -1,39 +1,26 @@
 
 """
-EDGE Apex v0.4
-Safe Testing Build
+EDGE Apex v0.5
+PostgreSQL + Read-Only Broker Reconciliation
 
-Alpaca PAPER trading only.
+PAPER ONLY.
+No broker order creation, modification,
+cancellation, or automated execution.
 
-Features:
-- Secure Alpaca paper account connection
-- Authenticated dashboard endpoints
-- Account equity, cash and buying power
-- Broker position monitoring
-- Broker order visibility
-- Risk configuration display
-- Server-side trading lock
-- Read-only reconciliation
-- Health checks
-
-IMPORTANT:
-This version NEVER creates, cancels, or
-modifies broker orders.
-
-AutoPilot execution is NOT enabled.
+Database: Supabase PostgreSQL.
+Hosting: Render / FastAPI.
 """
 
 import os
-import math
 import logging
 import secrets
-import sqlite3
 import datetime as dt
-
 from pathlib import Path
 from typing import Optional
 
 import httpx
+import psycopg
+from psycopg.rows import dict_row
 
 from fastapi import (
     FastAPI,
@@ -41,7 +28,6 @@ from fastapi import (
     Header,
     Depends,
 )
-
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -50,52 +36,29 @@ from pydantic import BaseModel, Field
 # CONFIGURATION
 # ============================================
 
-PAPER_URL = (
-    "https://paper-api.alpaca.markets"
-)
+VERSION = "0.5.0"
 
-DATA_URL = (
-    "https://data.alpaca.markets"
-)
+PAPER_URL = "https://paper-api.alpaca.markets"
 
 BASE_DIR = Path(__file__).resolve().parent
 
-DB_PATH = os.getenv(
-    "EDGE_DB_PATH",
-    "edge.db"
-)
-
-# Risk settings
 RISK_PER_TRADE = 0.005
 MAX_POSITIONS = 3
 DAILY_LOSS_LIMIT = 0.02
 MAX_HOLD_DAYS = 5
 ATR_STOP_MULTIPLIER = 2.0
 
-# CRITICAL SERVER-SIDE SAFETY LOCK
+# These are hard locks, not environment flags.
 TRADING_ENABLED = False
-
-# Automatic exits are also disabled.
 AUTOPILOT_ENABLED = False
-
-# New entries remain paused.
 ENTRIES_PAUSED = True
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("edge-apex")
-
-
-# ============================================
-# APPLICATION
-# ============================================
+log = logging.getLogger("edge-apex")
 
 app = FastAPI(
-    title="EDGE Apex Paper Trading",
-    version="0.4.0",
-    description=(
-        "Paper-only stock trading dashboard. "
-        "Order execution disabled."
-    ),
+    title="EDGE Apex Paper Only",
+    version=VERSION,
 )
 
 
@@ -106,51 +69,178 @@ app = FastAPI(
 def token_check(
     x_edge_token: Optional[str] = Header(None)
 ):
-    expected = os.getenv(
-        "EDGE_APPROVAL_TOKEN",
-        ""
-    )
+    expected = os.getenv("EDGE_APPROVAL_TOKEN", "")
 
     if not expected:
         raise HTTPException(
-            status_code=503,
-            detail="EDGE approval token not configured"
+            503,
+            "EDGE approval token not configured"
         )
 
-    if not x_edge_token:
-        raise HTTPException(
-            status_code=401,
-            detail="Approval token required"
+    if (
+        not x_edge_token
+        or not secrets.compare_digest(
+            expected,
+            x_edge_token
         )
-
-    if not secrets.compare_digest(
-        expected,
-        x_edge_token
     ):
         raise HTTPException(
-            status_code=401,
-            detail="Invalid approval token"
+            401,
+            "Valid EDGE approval token required"
         )
 
     return True
 
 
 # ============================================
-# ALPACA CREDENTIALS
+# DATABASE CONNECTION
+# ============================================
+
+def database_connection():
+    url = os.getenv("DATABASE_URL", "").strip()
+
+    if not url:
+        raise RuntimeError(
+            "DATABASE_URL is not configured"
+        )
+
+    if not (
+        url.startswith("postgresql://")
+        or url.startswith("postgres://")
+    ):
+        raise RuntimeError(
+            "DATABASE_URL must be PostgreSQL"
+        )
+
+    # SSL is required for the database link.
+    # The managed provider must be trusted.
+    return psycopg.connect(
+        url,
+        sslmode="require",
+        connect_timeout=10,
+        row_factory=dict_row,
+        autocommit=True,
+    )
+
+
+def initialize_database():
+    with database_connection() as conn:
+        with conn.cursor() as cur:
+
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS trades (
+                    id TEXT PRIMARY KEY,
+                    symbol TEXT NOT NULL,
+                    qty INTEGER NOT NULL,
+                    entry_ref DOUBLE PRECISION NOT NULL,
+                    initial_stop DOUBLE PRECISION NOT NULL,
+                    stop DOUBLE PRECISION NOT NULL,
+                    atr DOUBLE PRECISION NOT NULL,
+                    entry_order_id TEXT,
+                    stop_order_id TEXT,
+                    opened_at TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    peak DOUBLE PRECISION NOT NULL,
+                    last_price DOUBLE PRECISION NOT NULL
+                )
+            """)
+
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS events (
+                    id BIGINT GENERATED BY DEFAULT
+                       AS IDENTITY PRIMARY KEY,
+                    at TEXT NOT NULL,
+                    trade_id TEXT,
+                    kind TEXT NOT NULL,
+                    detail TEXT NOT NULL
+                )
+            """)
+
+    log.info(
+        "PostgreSQL schema initialized"
+    )
+
+
+def database_health():
+    try:
+        with database_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1 AS result")
+                row = cur.fetchone()
+
+        return row["result"] == 1
+
+    except Exception:
+        log.exception("Database health check failed")
+        return False
+
+
+def read_history():
+    try:
+        with database_connection() as conn:
+            with conn.cursor() as cur:
+
+                cur.execute("""
+                    SELECT *
+                    FROM trades
+                    ORDER BY opened_at DESC
+                    LIMIT 30
+                """)
+                trades = cur.fetchall()
+
+                cur.execute("""
+                    SELECT *
+                    FROM events
+                    ORDER BY id DESC
+                    LIMIT 30
+                """)
+                events = cur.fetchall()
+
+        return trades, events
+
+    except Exception:
+        log.exception("History retrieval failed")
+        raise HTTPException(
+            503,
+            "Database history unavailable"
+        )
+
+
+def active_local_trades():
+    try:
+        with database_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT *
+                    FROM trades
+                    WHERE status NOT IN (
+                        'CLOSED',
+                        'REJECTED'
+                    )
+                """)
+                return cur.fetchall()
+
+    except Exception:
+        log.exception("Trade retrieval failed")
+        raise HTTPException(
+            503,
+            "Trade records unavailable"
+        )
+
+
+# ============================================
+# ALPACA PAPER API
 # ============================================
 
 def alpaca_headers():
-
     key = os.getenv("APCA_API_KEY_ID")
     secret = os.getenv("APCA_API_SECRET_KEY")
 
     if not key or not secret:
         raise HTTPException(
-            status_code=503,
-            detail=(
-                "Alpaca paper credentials "
-                "not configured"
-            )
+            503,
+            "Alpaca paper credentials missing"
         )
 
     return {
@@ -160,160 +250,47 @@ def alpaca_headers():
     }
 
 
-# ============================================
-# ALPACA READ-ONLY API
-# ============================================
-
-async def alpaca_get(
-    path: str,
-    market_data: bool = False
-):
-
-    # Restrict internal requests to known
-    # read-only Alpaca API paths.
-
+async def alpaca_get(path):
     if not path.startswith("/v2/"):
         raise HTTPException(
-            status_code=400,
-            detail="Invalid API path"
+            400,
+            "Invalid broker API path"
         )
-
-    base = (
-        DATA_URL
-        if market_data
-        else PAPER_URL
-    )
-
-    url = base + path
 
     try:
         async with httpx.AsyncClient(
             timeout=15.0
         ) as client:
-
             response = await client.get(
-                url,
+                PAPER_URL + path,
                 headers=alpaca_headers()
             )
 
     except httpx.RequestError:
-        logger.exception(
-            "Alpaca connection failed"
-        )
-
+        log.exception("Broker request failed")
         raise HTTPException(
-            status_code=503,
-            detail="Broker connection unavailable"
+            503,
+            "Alpaca paper connection unavailable"
         )
 
     if response.status_code >= 400:
-        logger.warning(
-            "Alpaca returned HTTP %s",
+        log.warning(
+            "Broker HTTP status: %s",
             response.status_code
         )
-
         raise HTTPException(
-            status_code=502,
-            detail=(
-                "Alpaca paper API returned "
-                f"HTTP {response.status_code}"
-            )
+            502,
+            "Alpaca paper API returned "
+            f"HTTP {response.status_code}"
         )
 
     try:
         return response.json()
-
     except ValueError:
         raise HTTPException(
-            status_code=502,
-            detail="Invalid broker response"
+            502,
+            "Invalid Alpaca response"
         )
-
-
-# ============================================
-# DATABASE
-# ============================================
-
-def connect_db():
-
-    connection = sqlite3.connect(
-        DB_PATH,
-        timeout=15
-    )
-
-    connection.row_factory = sqlite3.Row
-
-    connection.execute(
-        "PRAGMA journal_mode=WAL"
-    )
-
-    connection.execute("""
-        CREATE TABLE IF NOT EXISTS trades (
-            id TEXT PRIMARY KEY,
-            symbol TEXT NOT NULL,
-            qty INTEGER NOT NULL,
-            entry_ref REAL NOT NULL,
-            initial_stop REAL NOT NULL,
-            stop REAL NOT NULL,
-            atr REAL NOT NULL,
-            entry_order_id TEXT,
-            stop_order_id TEXT,
-            opened_at TEXT NOT NULL,
-            status TEXT NOT NULL,
-            reason TEXT NOT NULL DEFAULT '',
-            peak REAL NOT NULL,
-            last_price REAL NOT NULL
-        )
-    """)
-
-    connection.execute("""
-        CREATE TABLE IF NOT EXISTS events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            at TEXT NOT NULL,
-            trade_id TEXT,
-            kind TEXT NOT NULL,
-            detail TEXT NOT NULL
-        )
-    """)
-
-    connection.commit()
-
-    return connection
-
-
-def read_local_history():
-
-    connection = connect_db()
-
-    try:
-        trades = [
-            dict(row)
-            for row in connection.execute(
-                """
-                SELECT *
-                FROM trades
-                ORDER BY opened_at DESC
-                LIMIT 30
-                """
-            )
-        ]
-
-        events = [
-            dict(row)
-            for row in connection.execute(
-                """
-                SELECT *
-                FROM events
-                ORDER BY id DESC
-                LIMIT 30
-                """
-            )
-        ]
-
-        return trades, events
-
-    finally:
-        connection.close()
 
 
 # ============================================
@@ -322,21 +299,12 @@ def read_local_history():
 
 @app.on_event("startup")
 def startup():
+    initialize_database()
 
-    connection = connect_db()
-    connection.close()
-
-    logger.info(
-        "EDGE Apex v0.4 started in "
-        "PAPER READ-ONLY mode"
-    )
-
-    logger.info(
-        "Trading execution disabled"
-    )
-
-    logger.info(
-        "AutoPilot execution disabled"
+    log.info(
+        "EDGE Apex %s started in "
+        "read-only paper mode",
+        VERSION
     )
 
 
@@ -344,102 +312,99 @@ def startup():
 # DASHBOARD
 # ============================================
 
-@app.get(
-    "/",
-    include_in_schema=False
-)
+@app.get("/", include_in_schema=False)
 def home():
+    file = BASE_DIR / "static" / "index.html"
 
-    dashboard = (
-        BASE_DIR / "static" / "index.html"
-    )
-
-    if not dashboard.is_file():
+    if not file.is_file():
         raise HTTPException(
-            status_code=503,
-            detail="Dashboard HTML file missing"
+            503,
+            "Dashboard HTML missing"
         )
 
     return FileResponse(
-        dashboard,
+        file,
         media_type="text/html"
     )
 
 
 # ============================================
-# HEALTH CHECK
+# HEALTH
 # ============================================
 
 @app.get("/api/health")
 def health():
-
     return {
         "ok": True,
-        "version": "0.4.0",
+        "version": VERSION,
         "mode": "paper",
         "trading_enabled": False,
         "autopilot_enabled": False,
         "read_only": True,
-        "timestamp": (
-            dt.datetime.now(
-                dt.timezone.utc
-            ).isoformat()
-        ),
+        "database": "postgresql",
+        "timestamp": dt.datetime.now(
+            dt.timezone.utc
+        ).isoformat(),
+    }
+
+
+@app.get("/api/database/health")
+def db_health(
+    authorized: bool = Depends(token_check)
+):
+    healthy = database_health()
+
+    if not healthy:
+        raise HTTPException(
+            503,
+            "PostgreSQL connection failed"
+        )
+
+    return {
+        "ok": True,
+        "database": "postgresql",
+        "connected": True,
+        "persistent_storage": True,
     }
 
 
 # ============================================
-# ACCOUNT INFORMATION
+# ACCOUNT
 # ============================================
 
 @app.get("/api/account")
 async def account(
     authorized: bool = Depends(token_check)
 ):
-
-    account_data = await alpaca_get(
-        "/v2/account"
-    )
-
-    positions = await alpaca_get(
-        "/v2/positions"
-    )
+    data = await alpaca_get("/v2/account")
+    positions = await alpaca_get("/v2/positions")
 
     return {
         "mode": "PAPER ONLY",
         "account": {
-            "equity": account_data.get(
-                "equity"
-            ),
-            "cash": account_data.get(
-                "cash"
-            ),
-            "buying_power": account_data.get(
+            "equity": data.get("equity"),
+            "cash": data.get("cash"),
+            "buying_power": data.get(
                 "buying_power"
             ),
-            "last_equity": account_data.get(
+            "last_equity": data.get(
                 "last_equity"
             ),
-            "status": account_data.get(
-                "status"
-            ),
+            "status": data.get("status"),
         },
         "positions": positions,
     }
 
 
 # ============================================
-# BROKER POSITIONS
+# POSITIONS AND ORDERS
 # ============================================
 
 @app.get("/api/positions")
 async def positions(
     authorized: bool = Depends(token_check)
 ):
-
-    data = await alpaca_get(
-        "/v2/positions"
-    )
+    data = await alpaca_get("/v2/positions")
 
     return {
         "mode": "paper",
@@ -448,15 +413,10 @@ async def positions(
     }
 
 
-# ============================================
-# BROKER ORDERS
-# ============================================
-
 @app.get("/api/orders")
 async def orders(
     authorized: bool = Depends(token_check)
 ):
-
     data = await alpaca_get(
         "/v2/orders?status=all&limit=100"
     )
@@ -465,6 +425,7 @@ async def orders(
         "mode": "paper",
         "orders": data,
         "count": len(data),
+        "complete_history": False,
     }
 
 
@@ -476,23 +437,19 @@ async def orders(
 async def status(
     authorized: bool = Depends(token_check)
 ):
-
-    trades, events = read_local_history()
+    trades, events = read_history()
 
     return {
         "mode": "PAPER ONLY",
-        "version": "0.4.0",
+        "version": VERSION,
         "paused": True,
         "trading_enabled": False,
         "autopilot_enabled": False,
-        "autopilot_status": (
-            "DISABLED - READ ONLY"
-        ),
         "configured": bool(
             os.getenv("APCA_API_KEY_ID")
-            and
-            os.getenv("APCA_API_SECRET_KEY")
+            and os.getenv("APCA_API_SECRET_KEY")
         ),
+        "database": "postgresql",
         "settings": {
             "risk_pct": 0.5,
             "max_positions": 3,
@@ -503,103 +460,121 @@ async def status(
         },
         "trades": trades,
         "events": events,
-        "warning": (
-            "Local trade history may be "
-            "lost on ephemeral hosting. "
-            "Broker positions must be "
-            "checked separately."
-        ),
     }
-
-
-# ============================================
-# TRADE REQUEST MODEL
-# ============================================
-
-class EntryRequest(BaseModel):
-
-    symbol: str = Field(
-        pattern=r"^[A-Za-z]{1,5}$"
-    )
-
-    confirm: bool = False
-
-
-# ============================================
-# ENTRY ENDPOINT - LOCKED
-# ============================================
-
-@app.post("/api/entry")
-async def entry(
-    request: EntryRequest,
-    authorized: bool = Depends(token_check)
-):
-
-    raise HTTPException(
-        status_code=423,
-        detail=(
-            "Trading is disabled in EDGE "
-            "Apex v0.4. Backend safety "
-            "verification is required."
-        )
-    )
-
-
-# ============================================
-# PAUSE ENDPOINT
-# ============================================
-
-@app.post("/api/pause")
-async def pause(
-    authorized: bool = Depends(token_check)
-):
-
-    return {
-        "paused": True,
-        "trading_enabled": False,
-        "autopilot_enabled": False,
-        "message": (
-            "Trading is locked. "
-            "No automated order management "
-            "is running."
-        ),
-    }
-
-
-# ============================================
-# RESUME ENDPOINT - LOCKED
-# ============================================
-
-@app.post("/api/resume")
-async def resume(
-    authorized: bool = Depends(token_check)
-):
-
-    raise HTTPException(
-        status_code=423,
-        detail=(
-            "AutoPilot cannot resume "
-            "in read-only testing mode"
-        )
-    )
 
 
 # ============================================
 # READ-ONLY RECONCILIATION
 # ============================================
 
+def collect_order_ids(order):
+    ids = set()
+
+    def visit(item):
+        if not isinstance(item, dict):
+            return
+
+        if item.get("id"):
+            ids.add(item["id"])
+
+        for leg in item.get("legs") or []:
+            visit(leg)
+
+    visit(order)
+    return ids
+
+
 @app.post("/api/reconcile")
 async def reconcile(
     authorized: bool = Depends(token_check)
 ):
-
     broker_positions = await alpaca_get(
         "/v2/positions"
     )
 
     broker_orders = await alpaca_get(
-        "/v2/orders?status=open&limit=100"
+        "/v2/orders?status=open"
+        "&limit=500&nested=true"
     )
+
+    local_trades = active_local_trades()
+
+    tracked_symbols = {
+        t["symbol"]
+        for t in local_trades
+    }
+
+    broker_symbols = {
+        p["symbol"]
+        for p in broker_positions
+    }
+
+    untracked_positions = sorted(
+        broker_symbols - tracked_symbols
+    )
+
+    missing_broker_positions = sorted(
+        tracked_symbols - broker_symbols
+    )
+
+    warnings = []
+
+    if untracked_positions:
+        warnings.append(
+            "Broker positions exist without "
+            "matching active EDGE records."
+        )
+
+    if missing_broker_positions:
+        warnings.append(
+            "Active EDGE records have no "
+            "matching broker position. "
+            "Pending entries may explain this."
+        )
+
+    # Inspect visible open stop orders.
+    # This is a preliminary diagnostic,
+    # not a guarantee of broker protection.
+
+    stop_symbols = set()
+
+    def inspect_order(order):
+        if not isinstance(order, dict):
+            return
+
+        if (
+            order.get("type")
+            in ("stop", "stop_limit")
+            and order.get("side") == "sell"
+            and order.get("status")
+            not in (
+                "filled",
+                "canceled",
+                "expired",
+                "rejected"
+            )
+        ):
+            symbol = order.get("symbol")
+            if symbol:
+                stop_symbols.add(symbol)
+
+        for leg in order.get("legs") or []:
+            inspect_order(leg)
+
+    for order in broker_orders:
+        inspect_order(order)
+
+    positions_without_visible_stop = sorted(
+        broker_symbols - stop_symbols
+    )
+
+    if positions_without_visible_stop:
+        warnings.append(
+            "Some broker positions have "
+            "no visible active sell stop "
+            "in this order snapshot. "
+            "Inspect Alpaca manually."
+        )
 
     return {
         "ok": True,
@@ -611,11 +586,70 @@ async def reconcile(
         "broker_open_order_count": len(
             broker_orders
         ),
-        "warning": (
-            "This check does not modify "
-            "orders or manage exits."
+        "local_active_trade_count": len(
+            local_trades
+        ),
+        "untracked_positions": (
+            untracked_positions
+        ),
+        "missing_broker_positions": (
+            missing_broker_positions
+        ),
+        "positions_without_visible_stop": (
+            positions_without_visible_stop
+        ),
+        "warnings": warnings,
+        "note": (
+            "Diagnostic only. Order lists "
+            "may be incomplete and stop "
+            "visibility does not establish "
+            "actual protection. No broker "
+            "orders were changed."
         ),
     }
+
+
+# ============================================
+# ORDER EXECUTION LOCK
+# ============================================
+
+class EntryRequest(BaseModel):
+    symbol: str = Field(
+        pattern=r"^[A-Za-z]{1,5}$"
+    )
+    confirm: bool = False
+
+
+@app.post("/api/entry")
+async def entry(
+    request: EntryRequest,
+    authorized: bool = Depends(token_check)
+):
+    raise HTTPException(
+        423,
+        "Trading disabled in EDGE Apex v0.5"
+    )
+
+
+@app.post("/api/pause")
+async def pause(
+    authorized: bool = Depends(token_check)
+):
+    return {
+        "paused": True,
+        "trading_enabled": False,
+        "autopilot_enabled": False,
+    }
+
+
+@app.post("/api/resume")
+async def resume(
+    authorized: bool = Depends(token_check)
+):
+    raise HTTPException(
+        423,
+        "AutoPilot execution is disabled"
+    )
 
 
 # ============================================
@@ -624,11 +658,10 @@ async def reconcile(
 
 @app.get("/api/version")
 def version():
-
     return {
         "name": "EDGE Apex",
-        "version": "0.4.0",
-        "environment": "paper",
+        "version": VERSION,
+        "mode": "paper",
         "execution": "disabled",
-        "autopilot": "disabled",
+        "database": "postgresql",
     }
