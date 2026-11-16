@@ -110,4 +110,5 @@ async def evaluate_hybrid(item: ResearchInput):
         "missing_evidence": missing,
         "data_provenance": "User-submitted request; not independently verified by this endpoint.",
         "note": "No order placement, database writes, or automated trading. Not a personalized buy/sell recommendation.",
+        }
     
