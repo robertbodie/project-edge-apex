@@ -1,12 +1,11 @@
 
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#090d16">
-<title>EDGE Apex v0.6</title>
+<title>EDGE Apex v0.7C</title>
 <style>
 :root {
   color-scheme: dark;
@@ -177,6 +176,64 @@ th {
   font-size: 12px;
   color: var(--muted);
 }
+.sectionhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.sectionhead h2 { margin: 0; }
+.risk-item {
+  background: #0c1422;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  margin: 9px 0;
+}
+.risk-item p {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.risk-item .small { overflow-wrap: anywhere; }
+.risk-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+}
+.risk-high { color: var(--red); }
+.risk-medium { color: var(--yellow); }
+.risk-low { color: var(--blue); }
+.market-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.market-tile {
+  background: #0c1422;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 13px;
+}
+.market-tile strong { display: block; }
+.market-tile span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.detail-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.detail-row span:first-child { color: var(--muted); }
+.detail-row strong {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
 footer {
   text-align: center;
   color: var(--muted);
@@ -185,6 +242,7 @@ footer {
 }
 @media(min-width: 750px) {
   .grid { grid-template-columns: repeat(4, 1fr); }
+  .market-grid { grid-template-columns: repeat(5, 1fr); }
   main { padding: 24px; }
 }
 </style>
@@ -194,7 +252,9 @@ footer {
 <header>
   <div>
     <div class="logo">EDGE <span>APEX</span></div>
-    <div class="subtitle">Trading Intelligence · v0.6</div>
+    <div class="subtitle">
+      Trading Intelligence · v0.7C
+    </div>
   </div>
   <div>
     <div class="badge">PAPER ONLY</div>
@@ -315,6 +375,95 @@ footer {
 </section>
 
 <section class="panel">
+  <div class="sectionhead">
+    <h2>Risk Alert Center</h2>
+    <div class="badge warn" id="alertCount">
+      Not loaded
+    </div>
+  </div>
+  <p class="small">
+    Saved risk observations from previous reconciliation
+    checks. These are not continuous live alerts.
+  </p>
+  <div id="riskAlerts">
+    <div class="empty">
+      Connect to load saved risk observations.
+    </div>
+  </div>
+  <div id="riskStatus" class="statusline"></div>
+</section>
+
+<section class="panel">
+  <h2>Reconciliation History</h2>
+  <p class="small">
+    Previous checks saved in PostgreSQL.
+    A past clean check does not establish current safety.
+  </p>
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Run</th>
+          <th>Started</th>
+          <th>Status</th>
+          <th>Positions</th>
+        </tr>
+      </thead>
+      <tbody id="historyBody">
+        <tr><td colspan="4" class="empty">
+          Connect to load history.
+        </td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div id="historyStatus" class="statusline"></div>
+</section>
+
+<section class="panel">
+  <h2>Market Intelligence Foundation</h2>
+  <p class="small">
+    Multi-market architecture is being prepared.
+    Live market scanning and AI-generated signals
+    are not enabled in this release.
+  </p>
+  <div class="market-grid">
+    <div class="market-tile">
+      <strong>Stocks</strong>
+      <span>Registry foundation</span>
+    </div>
+    <div class="market-tile">
+      <strong>ETFs</strong>
+      <span>Registry foundation</span>
+    </div>
+    <div class="market-tile">
+      <strong>Options</strong>
+      <span>Registry foundation</span>
+    </div>
+    <div class="market-tile">
+      <strong>Crypto</strong>
+      <span>Registry foundation</span>
+    </div>
+    <div class="market-tile">
+      <strong>Forex</strong>
+      <span>Separate provider required</span>
+    </div>
+  </div>
+  <div class="detail-row">
+    <span>Registered instruments</span>
+    <strong id="instrumentCount">--</strong>
+  </div>
+  <div class="detail-row">
+    <span>Stored signals</span>
+    <strong id="signalCount">--</strong>
+  </div>
+  <div class="detail-row">
+    <span>Scanner</span>
+    <strong class="yellow">DISABLED</strong>
+  </div>
+  <div id="marketStatus" class="statusline"></div>
+</section>
+
+<section class="panel">
   <h2>System Status</h2>
   <div class="grid">
     <div class="metric">
@@ -333,6 +482,14 @@ footer {
       <div class="small">Backend</div>
       <div class="value blue" id="backend">--</div>
     </div>
+  </div>
+  <div class="detail-row">
+    <span>Broker connection</span>
+    <strong id="brokerHealth">Not checked</strong>
+  </div>
+  <div class="detail-row">
+    <span>PostgreSQL connection</span>
+    <strong id="databaseHealth">Not checked</strong>
   </div>
   <div id="systemMessage" class="statusline">
     System status not loaded.
@@ -368,8 +525,9 @@ footer {
 </main>
 
 <footer>
-  EDGE Apex v0.6 · Alpaca Paper Trading<br>
-  Monitoring only · Not a live trading system
+  EDGE Apex v0.7C · Alpaca Paper Trading
+  <br>
+  Read-only monitoring · No automatic execution
 </footer>
 
 <script>
@@ -394,8 +552,13 @@ function money(value) {
 }
 
 function number(value) {
+  if (value === null || value === undefined ||
+      value === "") return "--";
+
   const n = Number(value);
-  return Number.isFinite(n) ? n.toLocaleString() : "--";
+  return Number.isFinite(n)
+    ? n.toLocaleString()
+    : "--";
 }
 
 function text(id, value) {
@@ -411,11 +574,14 @@ function cell(row, value, className = "") {
 
 function emptyRow(body, count, message) {
   body.replaceChildren();
+
   const tr = document.createElement("tr");
   const td = document.createElement("td");
+
   td.colSpan = count;
   td.className = "empty";
   td.textContent = message;
+
   tr.appendChild(td);
   body.appendChild(tr);
 }
@@ -424,6 +590,18 @@ function errorMessage(error) {
   return error instanceof Error
     ? error.message
     : String(error);
+}
+
+function dateTime(value) {
+  if (!value) return "--";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return String(value);
+  }
+
+  return date.toLocaleString();
 }
 
 async function request(path, method = "GET") {
@@ -441,8 +619,20 @@ async function request(path, method = "GET") {
   });
 
   if (!response.ok) {
+    let detail = "";
+
+    try {
+      const body = await response.json();
+
+      if (typeof body.detail === "string") {
+        detail = body.detail;
+      }
+    } catch (_) {}
+
     throw new Error(
-      "HTTP " + response.status + " from " + path
+      "HTTP " + response.status +
+      " from " + path +
+      (detail ? " — " + detail : "")
     );
   }
 
@@ -460,17 +650,24 @@ function showAccount(data) {
   const last = Number(a.last_equity);
   const change = equity - last;
 
-  if (Number.isFinite(change) &&
-      Number.isFinite(equity) &&
-      Number.isFinite(last)) {
+  if (
+    a.equity !== null &&
+    a.equity !== undefined &&
+    a.last_equity !== null &&
+    a.last_equity !== undefined &&
+    Number.isFinite(change)
+  ) {
     text("dailyChange", money(change));
+
     $("dailyChange").className =
       "value " + (change >= 0 ? "green" : "red");
   } else {
     text("dailyChange", "--");
+    $("dailyChange").className = "value";
   }
 
-  text("accountStatus",
+  text(
+    "accountStatus",
     "Broker account: " + (a.status || "Unknown")
   );
 }
@@ -480,8 +677,11 @@ function showPositions(positions) {
 
   if (!Array.isArray(positions) || !positions.length) {
     emptyRow(
-      body, 6, "No open Alpaca paper positions."
+      body,
+      6,
+      "No open Alpaca paper positions."
     );
+
     text("positionsStatus", "0 open positions");
     return;
   }
@@ -497,6 +697,7 @@ function showPositions(positions) {
     cell(tr, money(p.avg_entry_price));
     cell(tr, money(p.current_price));
     cell(tr, money(p.market_value));
+
     cell(
       tr,
       money(p.unrealized_pl),
@@ -519,7 +720,9 @@ function showOrders(orders) {
 
   if (!Array.isArray(orders) || !orders.length) {
     emptyRow(
-      body, 5, "No recent broker orders."
+      body,
+      5,
+      "No recent broker orders."
     );
     return;
   }
@@ -552,6 +755,7 @@ function showReconciliation(data) {
 
   const counts = document.createElement("div");
   counts.className = "small";
+
   counts.textContent =
     "Broker positions: " +
     (data.broker_position_count ?? "--") +
@@ -561,6 +765,15 @@ function showReconciliation(data) {
     (data.local_active_trade_count ?? "--");
 
   box.appendChild(counts);
+
+  if (data.reconciliation_run_id != null) {
+    addNotice(
+      box,
+      "Saved reconciliation run #" +
+      data.reconciliation_run_id,
+      "statusline"
+    );
+  }
 
   const groups = [
     ["Untracked positions", data.untracked_positions],
@@ -576,6 +789,7 @@ function showReconciliation(data) {
   for (const [label, items] of groups) {
     if (Array.isArray(items) && items.length) {
       issues++;
+
       addNotice(
         box,
         label + ": " + items.join(", "),
@@ -603,68 +817,259 @@ function showReconciliation(data) {
 
   addNotice(
     box,
-    "Diagnostic only. Review any flagged position " +
+    "Diagnostic only. Review flagged positions " +
     "directly in Alpaca.",
     "statusline"
   );
 }
 
+function showRiskAlerts(data) {
+  const box = $("riskAlerts");
+  box.replaceChildren();
+
+  const alerts = Array.isArray(data.alerts)
+    ? data.alerts
+    : [];
+
+  text("alertCount", alerts.length + " recorded");
+
+  if (!alerts.length) {
+    addNotice(
+      box,
+      "No saved risk observations found.",
+      "ok"
+    );
+    return;
+  }
+
+  for (const alert of alerts.slice(0, 20)) {
+    const item = document.createElement("div");
+    item.className = "risk-item";
+
+    const top = document.createElement("div");
+    top.className = "risk-top";
+
+    const category = document.createElement("strong");
+    category.textContent = String(
+      alert.category || "Risk observation"
+    ).replaceAll("_", " ");
+
+    const severity = document.createElement("strong");
+    const level = String(
+      alert.severity || "info"
+    ).toLowerCase();
+
+    severity.textContent = level.toUpperCase();
+
+    severity.className =
+      ["critical", "high"].includes(level)
+        ? "risk-high"
+        : ["warning", "medium"].includes(level)
+          ? "risk-medium"
+          : "risk-low";
+
+    top.appendChild(category);
+    top.appendChild(severity);
+    item.appendChild(top);
+
+    const message = document.createElement("p");
+    message.textContent =
+      alert.message || "No description.";
+    item.appendChild(message);
+
+    const meta = document.createElement("div");
+    meta.className = "small";
+
+    meta.textContent =
+      dateTime(alert.created_at) +
+      " · " +
+      (alert.status || "Recorded");
+
+    item.appendChild(meta);
+    box.appendChild(item);
+  }
+
+  text(
+    "riskStatus",
+    "Showing up to 20 saved observations. " +
+    "Older findings may no longer apply."
+  );
+}
+
+function showHistory(data) {
+  const body = $("historyBody");
+
+  const runs = Array.isArray(data.runs)
+    ? data.runs
+    : [];
+
+  if (!runs.length) {
+    emptyRow(
+      body,
+      4,
+      "No saved reconciliation runs yet."
+    );
+
+    text(
+      "historyStatus",
+      "Run a reconciliation to create a snapshot."
+    );
+    return;
+  }
+
+  body.replaceChildren();
+
+  for (const run of runs.slice(0, 30)) {
+    const tr = document.createElement("tr");
+
+    cell(tr, run.id);
+    cell(tr, dateTime(run.started_at));
+    cell(tr, run.status);
+    cell(tr, run.broker_positions);
+
+    body.appendChild(tr);
+  }
+
+  text(
+    "historyStatus",
+    "Showing " + Math.min(runs.length, 30) +
+    " saved reconciliation runs."
+  );
+}
+
+function showInstruments(data) {
+  text(
+    "instrumentCount",
+    data.count ?? (
+      Array.isArray(data.instruments)
+        ? data.instruments.length
+        : "--"
+    )
+  );
+}
+
+function showSignals(data) {
+  text(
+    "signalCount",
+    data.count ?? (
+      Array.isArray(data.signals)
+        ? data.signals.length
+        : "--"
+    )
+  );
+}
+
+async function loadSection(path, handler, label) {
+  try {
+    const data = await request(path);
+    handler(data);
+    return true;
+  } catch (err) {
+    const message = label + ": " + errorMessage(err);
+    return message;
+  }
+}
+
 async function refreshAll() {
-  if (busy) return;
+  if (busy || !approvalToken) return;
 
   busy = true;
   $("connectBtn").disabled = true;
   $("refreshBtn").disabled = true;
 
-  text("connection", "Loading account and broker data...");
+  text("connection", "Refreshing dashboard...");
+  $("connection").className = "statusline";
 
-  try {
-    const [account, orders, status] =
-      await Promise.all([
-        request("/api/account"),
-        request("/api/orders"),
-        request("/api/status")
-      ]);
+  const results = await Promise.all([
+    loadSection(
+      "/api/account",
+      data => {
+        showAccount(data);
+        showPositions(data.positions || []);
+        text("brokerHealth", "Connected (paper)");
+      },
+      "Broker account"
+    ),
+    loadSection(
+      "/api/orders",
+      data => showOrders(data.orders || []),
+      "Broker orders"
+    ),
+    loadSection(
+      "/api/status",
+      data => {
+        text("database", data.database || "--");
+        text("backend", data.version || "--");
 
-    showAccount(account);
-    showPositions(account.positions || []);
-    showOrders(orders.orders || []);
+        text(
+          "systemMessage",
+          "Trading: " +
+          (data.trading_enabled ? "ENABLED" : "DISABLED") +
+          " | AutoPilot: " +
+          (data.autopilot_enabled ? "ENABLED" : "DISABLED")
+        );
+      },
+      "System status"
+    ),
+    loadSection(
+      "/api/database/health",
+      data => {
+        text(
+          "databaseHealth",
+          data.connected ? "Connected" : "Unavailable"
+        );
+      },
+      "Database health"
+    ),
+    loadSection(
+      "/api/alerts",
+      showRiskAlerts,
+      "Risk alerts"
+    ),
+    loadSection(
+      "/api/reconciliation/history",
+      showHistory,
+      "Reconciliation history"
+    ),
+    loadSection(
+      "/api/instruments",
+      showInstruments,
+      "Instruments"
+    ),
+    loadSection(
+      "/api/signals",
+      showSignals,
+      "Signals"
+    )
+  ]);
 
-    text("database", status.database || "--");
-    text("backend", status.version || "--");
+  const errors = results.filter(
+    result => result !== true
+  );
 
+  if (errors.length) {
     text(
-      "systemMessage",
-      "Trading: " +
-      (status.trading_enabled ? "ENABLED" : "DISABLED") +
-      " | AutoPilot: " +
-      (status.autopilot_enabled ? "ENABLED" : "DISABLED")
+      "connection",
+      "Dashboard partially loaded. " +
+      errors.join(" | ")
     );
-
+    $("connection").className = "statusline error";
+  } else {
     text(
       "connection",
       "Connected successfully · Last refreshed " +
       new Date().toLocaleTimeString()
     );
-
-  } catch (err) {
-    text(
-      "connection",
-      "Connection failed: " + errorMessage(err)
-    );
-    $("connection").className = "statusline error";
-
-  } finally {
-    busy = false;
-    $("connectBtn").disabled = false;
-    $("refreshBtn").disabled = false;
   }
+
+  busy = false;
+  $("connectBtn").disabled = false;
+  $("refreshBtn").disabled = false;
 }
 
 $("connectBtn").addEventListener("click", () => {
   approvalToken = $("token").value.trim();
 
-  // Token stays in memory, not browser storage.
   $("token").value = "";
 
   if (!approvalToken) {
@@ -672,7 +1077,6 @@ $("connectBtn").addEventListener("click", () => {
     return;
   }
 
-  $("connection").className = "statusline";
   refreshAll();
 });
 
@@ -685,7 +1089,6 @@ $("refreshBtn").addEventListener("click", () => {
     return;
   }
 
-  $("connection").className = "statusline";
   refreshAll();
 });
 
@@ -708,6 +1111,29 @@ $("reconcileBtn").addEventListener(
 
       showReconciliation(result);
 
+      const extra = await Promise.all([
+        loadSection(
+          "/api/alerts",
+          showRiskAlerts,
+          "Risk alerts"
+        ),
+        loadSection(
+          "/api/reconciliation/history",
+          showHistory,
+          "Reconciliation history"
+        )
+      ]);
+
+      const errors = extra.filter(x => x !== true);
+
+      if (errors.length) {
+        text(
+          "riskStatus",
+          "Reconciliation completed, but refresh failed: " +
+          errors.join(" | ")
+        );
+      }
+
     } catch (err) {
       const box = $("reconcileResults");
       box.replaceChildren();
@@ -728,3 +1154,5 @@ $("reconcileBtn").addEventListener(
 
 </body>
 </html>
+
+
