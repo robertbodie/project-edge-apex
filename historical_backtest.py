@@ -18,7 +18,7 @@ from technical_analysis import analyze_bars
 from opportunity_scoring import score_opportunities
 
 router = APIRouter(prefix="/api/backtest", tags=["historical-backtest"])
-VERSION = "1.4.2"
+VERSION = "1.4.3"
 HORIZONS = (5, 10, 20, 60)
 
 
@@ -266,3 +266,127 @@ async def historical_market_study(
     }
     result["limitations"].insert(0, "Alpaca IEX data is partial-market and unadjusted; splits and dividends can distort historical returns and scores.")
     return result
+
+
+@router.get("/study/multi-market")
+async def historical_multi_market_study(
+    symbols: str = Query("AAPL,MSFT,NVDA,JPM", min_length=1, max_length=90),
+    evaluation_step: int = Query(5, ge=1, le=20),
+    warmup_bars: int = Query(100, ge=51, le=200),
+):
+    """Small, bounded multi-stock study; research only, no execution."""
+    import re
+    from market_data import bars as fetch_bars
+
+    requested = [s.strip().upper() for s in symbols.split(",")]
+    if not 2 <= len(requested) <= 4 or len(set(requested)) != len(requested):
+        raise HTTPException(422, "Provide 2 to 4 distinct symbols")
+    if any(not re.fullmatch(r"[A-Z0-9.-]{1,15}", s) or s == "SPY" for s in requested):
+        raise HTTPException(422, "Invalid symbol or SPY used as study symbol")
+
+    # Limit concurrent Alpaca requests, and reuse the same SPY sample for all stocks.
+    semaphore = asyncio.Semaphore(2)
+
+    async def get_one(symbol):
+        async with semaphore:
+            return await fetch_bars(symbol=symbol, timeframe="1Day", limit=500, end=None)
+
+    fetched = await asyncio.gather(
+        get_one("SPY"), *(get_one(s) for s in requested),
+        return_exceptions=True,
+    )
+    spy = fetched[0]
+    if isinstance(spy, Exception):
+        if isinstance(spy, HTTPException):
+            raise spy
+        raise HTTPException(503, "Benchmark retrieval failed")
+    if spy.get("next_page_token") or spy.get("feed") != "iex" or spy.get("adjustment") != "raw":
+        raise HTTPException(503, "Benchmark data incomplete or unexpected")
+    benchmark = spy["bars"]
+
+    studies = {}
+    failures = {}
+    for symbol, fetched_stock in zip(requested, fetched[1:]):
+        if isinstance(fetched_stock, Exception):
+            failures[symbol] = "Market data unavailable"
+            continue
+        if (fetched_stock.get("next_page_token")
+                or fetched_stock.get("feed") != "iex"
+                or fetched_stock.get("adjustment") != "raw"):
+            failures[symbol] = "Incomplete or unexpected provider data"
+            continue
+        candles = fetched_stock["bars"]
+        if min(len(candles), len(benchmark)) < warmup_bars + max(HORIZONS):
+            failures[symbol] = "Insufficient daily history"
+            continue
+        try:
+            studies[symbol] = run_backtest(
+                symbol, candles, benchmark, warmup_bars, evaluation_step
+            )
+        except (HTTPException, ValueError, KeyError, TypeError):
+            failures[symbol] = "Historical study validation failed"
+
+    strategies = ("trend_continuation", "breakout", "pullback", "reversal")
+    combined = {}
+    for strategy in strategies:
+        horizons = {}
+        for horizon in HORIZONS:
+            h = str(horizon)
+            per_symbol = {}
+            for symbol, study in studies.items():
+                stats = study["strategy_analysis"][strategy]["horizons"][h]["non_overlapping"]
+                count = stats["excess"]["n"]
+                per_symbol[symbol] = {
+                    "n": count,
+                    "mean_excess_percentage_points": stats["excess"]["mean_percent"],
+                    "mean_stock_return_percent": stats["stock"]["mean_percent"],
+                    "mean_spy_return_percent": stats["spy"]["mean_percent"],
+                }
+            eligible = [v["mean_excess_percentage_points"] for v in per_symbol.values()
+                        if v["n"] and v["mean_excess_percentage_points"] is not None]
+            horizons[h] = {
+                "symbols_with_qualified_windows": len(eligible),
+                "non_overlapping_windows_total": sum(v["n"] for v in per_symbol.values()),
+                "equal_symbol_weight_mean_excess_percentage_points": (
+                    round(sum(eligible) / len(eligible), 3) if eligible else None
+                ),
+                "per_symbol": per_symbol,
+            }
+        combined[strategy] = {"horizons": horizons}
+
+    return {
+        "version": VERSION,
+        "status": "EXPERIMENTAL_MULTI_SYMBOL_HISTORICAL_STUDY",
+        "requested_symbols": requested,
+        "successful_symbols": list(studies),
+        "failed_symbols": failures,
+        "benchmark": "SPY",
+        "evaluation_step": evaluation_step,
+        "warmup_bars": warmup_bars,
+        "forward_horizons_trading_days": list(HORIZONS),
+        "provider": "alpaca",
+        "feed": "iex",
+        "adjustment": "raw",
+        "aggregation": "equal_weight_per_symbol_of_non_overlapping_window_means",
+        "strategy_comparison": combined,
+        "per_symbol": {
+            symbol: {
+                "observations": study["observations"],
+                "skipped": study["skipped"],
+                "strategy_analysis": study["strategy_analysis"],
+            } for symbol, study in studies.items()
+        },
+        "read_only": True,
+        "trading_enabled": False,
+        "autopilot_enabled": False,
+        "recommendation_eligible": False,
+        "limitations": [
+            "Exploratory study, not a prediction, profitability estimate, or trade recommendation.",
+            "Only 2–4 user-selected currently active stocks; substantial survivorship and selection bias.",
+            "Alpaca IEX partial-volume raw candles; splits, dividends and corporate actions are unadjusted.",
+            "Signal-date close is not an executable entry; no costs, spreads, slippage, or taxes.",
+            "Per-symbol non-overlapping windows may still share market regimes and are not statistically independent.",
+            "Equal-symbol-weight means give each symbol equal weight regardless of signal count.",
+            "Multiple comparisons, short history, and no out-of-sample holdout; no statistical edge established.",
+        ],
+    }
