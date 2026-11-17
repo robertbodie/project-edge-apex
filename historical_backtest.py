@@ -1,0 +1,180 @@
+"""EDGE Apex v1.4.0 — bounded, read-only historical signal study.
+
+POST supplied, chronological daily OHLCV for one symbol and SPY. No market
+fetches, orders, storage, scheduled jobs, or simulated execution. Returns
+close-to-close forward outcomes, NOT executable trading performance.
+"""
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+from technical_analysis import analyze_bars
+from opportunity_scoring import score_opportunities
+
+router = APIRouter(prefix="/api/backtest", tags=["historical-backtest"])
+VERSION = "1.4.0"
+HORIZONS = (5, 10, 20, 60)
+
+
+class Candle(BaseModel):
+    timestamp: str = Field(min_length=8, max_length=40)
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+
+class BacktestRequest(BaseModel):
+    symbol: str = Field(min_length=1, max_length=15, pattern=r"^[A-Za-z0-9.\-]+$")
+    bars: list[Candle] = Field(min_length=161, max_length=500)
+    spy_bars: list[Candle] = Field(min_length=161, max_length=500)
+    evaluation_step: int = Field(default=5, ge=1, le=20)
+    warmup_bars: int = Field(default=100, ge=51, le=200)
+
+
+def _validate_bars(rows: list[dict], name: str) -> None:
+    stamps = [r["timestamp"] for r in rows]
+    if stamps != sorted(stamps) or len(stamps) != len(set(stamps)):
+        raise HTTPException(422, f"{name}: timestamps must be unique and increasing")
+    for r in rows:
+        numbers = [r[k] for k in ("open", "high", "low", "close", "volume")]
+        if any(isinstance(x, bool) or not math.isfinite(x) for x in numbers):
+            raise HTTPException(422, f"{name}: nonfinite OHLCV")
+        if min(numbers[:4]) <= 0 or numbers[4] < 0:
+            raise HTTPException(422, f"{name}: invalid OHLCV")
+        if r["high"] < max(r["open"], r["close"]) or r["low"] > min(r["open"], r["close"]):
+            raise HTTPException(422, f"{name}: inconsistent OHLCV")
+
+
+def _date(value: str) -> str:
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).date().isoformat()
+    except ValueError:
+        raise HTTPException(422, "Invalid timestamp; ISO 8601 required") from None
+
+
+def _summarize(values: list[float]) -> dict:
+    if not values:
+        return {"n": 0, "mean_percent": None, "median_percent": None, "positive_rate_percent": None}
+    ordered = sorted(values)
+    n = len(values)
+    median = (ordered[(n - 1) // 2] + ordered[n // 2]) / 2
+    return {"n": n, "mean_percent": round(sum(values) / n, 3),
+            "median_percent": round(median, 3),
+            "positive_rate_percent": round(100 * sum(v > 0 for v in values) / n, 2)}
+
+
+def _max_drawdown(closes: list[float]) -> float:
+    peak = closes[0]
+    worst = 0.0
+    for close in closes[1:]:
+        peak = max(peak, close)
+        worst = min(worst, (close / peak - 1) * 100)
+    return round(worst, 3)
+
+
+def run_backtest(symbol: str, bars: list[dict], spy_bars: list[dict],
+                 warmup_bars: int = 100, evaluation_step: int = 5) -> dict:
+    """Pure computation; historical scoring uses bars[:i+1] only."""
+    _validate_bars(bars, "bars")
+    _validate_bars(spy_bars, "spy_bars")
+    symbol_dates = [_date(r["timestamp"]) for r in bars]
+    spy_dates = [_date(r["timestamp"]) for r in spy_bars]
+    if len(set(symbol_dates)) != len(symbol_dates) or len(set(spy_dates)) != len(spy_dates):
+        raise HTTPException(422, "Only one daily candle per calendar date is allowed")
+    if symbol_dates != sorted(symbol_dates) or spy_dates != sorted(spy_dates):
+        raise HTTPException(422, "Daily dates must be chronological")
+    spy_by_date = {d: r for d, r in zip(spy_dates, spy_bars)}
+    # Exact calendar-date alignment: no forward filling or fabricated SPY prices.
+    samples: list[dict[str, Any]] = []
+    skipped = defaultdict(int)
+    end_index = len(bars) - max(HORIZONS) - 1
+    for i in range(warmup_bars - 1, end_index + 1, evaluation_step):
+        try:
+            indicators = analyze_bars(bars[:i + 1])
+            scoring = score_opportunities(indicators)
+        except (ValueError, KeyError, TypeError, ZeroDivisionError):
+            skipped["invalid_indicator_window"] += 1
+            continue
+        date = symbol_dates[i]
+        start_spy = spy_by_date.get(date)
+        if start_spy is None:
+            skipped["missing_spy_signal_date"] += 1
+            continue
+        outcomes = {}
+        for horizon in HORIZONS:
+            j = i + horizon
+            end_date = symbol_dates[j]
+            end_spy = spy_by_date.get(end_date)
+            if end_spy is None:
+                outcomes = None
+                skipped["missing_spy_horizon_date"] += 1
+                break
+            stock_return = 100 * (bars[j]["close"] / bars[i]["close"] - 1)
+            benchmark_return = 100 * (end_spy["close"] / start_spy["close"] - 1)
+            outcomes[str(horizon)] = {
+                "stock_return_percent": round(stock_return, 3),
+                "spy_return_percent": round(benchmark_return, 3),
+                "excess_return_percentage_points": round(stock_return - benchmark_return, 3),
+                "max_close_drawdown_percent": _max_drawdown([r["close"] for r in bars[i:j + 1]]),
+            }
+        if outcomes is None:
+            continue
+        score = scoring["best_score"]
+        bucket = "80_100" if score >= 80 else ("60_79" if score >= 60 else "0_59")
+        samples.append({"date": date, "symbol": symbol.upper(),
+                        "score": score, "bucket": bucket,
+                        "best_strategy": scoring["best_strategy"],
+                        "outcomes": outcomes})
+
+    summary = {}
+    for bucket in ("0_59", "60_79", "80_100"):
+        group = [s for s in samples if s["bucket"] == bucket]
+        summary[bucket] = {"observations": len(group), "horizons": {
+            str(h): {
+                "stock": _summarize([s["outcomes"][str(h)]["stock_return_percent"] for s in group]),
+                "spy": _summarize([s["outcomes"][str(h)]["spy_return_percent"] for s in group]),
+                "excess": _summarize([s["outcomes"][str(h)]["excess_return_percentage_points"] for s in group]),
+                "drawdown": _summarize([s["outcomes"][str(h)]["max_close_drawdown_percent"] for s in group]),
+            } for h in HORIZONS}}
+    return {
+        "version": VERSION, "status": "EXPERIMENTAL_HISTORICAL_SIGNAL_STUDY",
+        "symbol": symbol.upper(), "benchmark": "SPY", "read_only": True,
+        "trading_enabled": False, "autopilot_enabled": False,
+        "recommendation_eligible": False, "source": "USER_SUPPLIED_DAILY_BARS_UNVERIFIED",
+        "scoring_functions": ["technical_analysis.analyze_bars", "opportunity_scoring.score_opportunities"],
+        "evaluation_step": evaluation_step, "warmup_bars": warmup_bars,
+        "forward_horizons_trading_days": list(HORIZONS),
+        "observations": len(samples), "skipped": dict(skipped),
+        "score_buckets": summary, "samples": samples[:100],
+        "sample_count_returned": min(len(samples), 100),
+        "limitations": [
+            "Supplied OHLCV and SPY prices are not independently verified.",
+            "Historical scores use only candles at or before the signal date; future closes are used only for outcomes.",
+            "Close-to-close forward returns assume observation at the signal close, not an executable fill.",
+            "No commissions, spreads, slippage, taxes, dividends, or corporate-action adjustment verification.",
+            "Potential survivorship and selection bias; the input universe is one selected symbol.",
+            "Overlapping forward horizons and repeated signals are statistically dependent.",
+            "IEX volume may be partial; relative-volume signals may differ from consolidated data.",
+            "Maximum drawdown uses daily closing prices only, not intraday lows.",
+            "No out-of-sample testing, significance estimates, or evidence of a profitable trading edge.",
+        ],
+    }
+
+
+@router.post("/study")
+async def historical_signal_study(request: BacktestRequest):
+    if request.warmup_bars + max(HORIZONS) > len(request.bars):
+        raise HTTPException(422, "Need at least warmup_bars + 60 symbol candles")
+    return run_backtest(
+        request.symbol,
+        [r.model_dump() for r in request.bars],
+        [r.model_dump() for r in request.spy_bars],
+        request.warmup_bars, request.evaluation_step,
+    )
