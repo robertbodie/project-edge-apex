@@ -67,10 +67,25 @@ async def fetch_snapshots(symbols: list[str]) -> dict:
         payload = response.json()
     except ValueError:
         raise HTTPException(502, "Invalid snapshot response")
-    snapshots = payload.get("snapshots") if isinstance(payload, dict) else None
+    if not isinstance(payload, dict):
+        raise HTTPException(502, "Invalid snapshot collection")
+
+    # Alpaca multi-symbol snapshots normally use a top-level symbol map.
+    # Also accept a wrapped collection for compatibility with other responses.
+    snapshots = payload.get("snapshots", payload)
     if not isinstance(snapshots, dict):
-        raise HTTPException(502, "Missing snapshot collection")
-    return snapshots
+        raise HTTPException(502, "Invalid snapshot collection")
+
+    # Do not mistake a provider error object for a symbol collection.
+    if any(key in snapshots for key in ("message", "error", "code")):
+        raise HTTPException(502, "Snapshot provider returned an error payload")
+
+    # An empty map is valid: there may be no snapshots for the requested symbols.
+    # Reject non-symbol keys rather than silently counting malformed payloads.
+    if any(not isinstance(symbol, str) or not isinstance(value, dict)
+           for symbol, value in snapshots.items()):
+        raise HTTPException(502, "Malformed snapshot entries")
+    return {symbol: snapshots[symbol] for symbol in symbols if symbol in snapshots}
 
 
 @router.get("/discover-liquidity")
