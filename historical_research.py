@@ -27,9 +27,12 @@ CONCEPTS = {
     "operating_cash_flow": [
         "NetCashProvidedByUsedInOperatingActivities"
     ],
-    "capital_expenditures": [
-        "PaymentsToAcquirePropertyPlantAndEquipment"
-    ],
+    
+"capital_expenditures": [
+    "PaymentsToAcquirePropertyPlantAndEquipment",
+    "PaymentsToAcquireProductiveAssets",
+],
+
 }
 
 MAX_CASH_FLOW_AGE_DAYS = 180
