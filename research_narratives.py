@@ -16,6 +16,7 @@ from opportunity_scoring import score_opportunities
 from research_intelligence import synthesize_research
 from valuation_research import valuation_research
 from filing_catalysts import extract_filing_catalysts
+from catalyst_interpretation import interpret_catalysts
 
 # Preserve the existing v0.9.16 pure narrative composer without a second
 # valuation request. This import is resolved below in this replacement file.
@@ -327,6 +328,7 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
                      "technical_daily_bar_session_matches_valuation": same_session,
                      "same_atomic_provider_snapshot": False},
         "filing_catalyst_evidence": catalyst_evidence,
+        "catalyst_interpretation": interpret_catalysts(catalyst_evidence),
         "filing_content_intelligence": {"source": "SEC_EDGAR_ARCHIVES_AND_SUBMISSIONS",
             "status": content_status, "events": content_events,
             "note": "SEC item codes are disclosure categories, not earnings surprises, stock-price catalysts, or predictions. Exhibits are not inspected."},
@@ -347,6 +349,7 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
             "Technical candles are fetched separately; same session does not guarantee identical price snapshots.",
             "SEC submissions are filing events, not verified news summaries or future earnings dates.",
             "Up to three 8-Ks and selected exhibits are inspected; excerpts are not complete filing summaries.",
+            "Catalyst interpretation quotes source excerpts only; no independent corroboration or investment conclusion.",
             "Financial data, share-class coverage and corporate actions remain independently unverified.",
         ],
     })
