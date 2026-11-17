@@ -1,4 +1,4 @@
-"""EDGE Apex v1.2.7: read-only, evidence-constrained Groq-first analyst with conservative evidence validation.
+"""EDGE Apex v1.3.3: read-only, evidence-constrained Groq-first analyst with conservative evidence validation.
 
 No orders, portfolio writes, trading signals, or autonomous tool access.
 """
@@ -237,7 +237,8 @@ def _validate_with_targeted_repair(output: str, evidence: dict) -> tuple[dict | 
             return validated, 'OK_WITH_SAFE_' + '_AND_'.join(repairs) + '_REPLACEMENT'
         except EvidenceValidationError as exc:
             code = str(exc)
-            if code == 'bull_thesis:UNSUPPORTED_RULE_03' and 'BULL' not in repairs:
+            if code in ('bull_thesis:UNSUPPORTED_RULE_03',
+                           'bull_thesis:EMPTY_EVIDENCE_PATH') and 'BULL' not in repairs:
                 try:
                     repaired['bull_thesis'] = _safe_bull_thesis(evidence)
                 except EvidenceValidationError as repair_error:
