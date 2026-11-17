@@ -1,4 +1,4 @@
-"""EDGE Apex v1.2.5: read-only, evidence-constrained Groq-first analyst with conservative evidence validation.
+"""EDGE Apex v1.2.6: read-only, evidence-constrained Groq-first analyst with conservative evidence validation.
 
 No orders, portfolio writes, trading signals, or autonomous tool access.
 """
@@ -134,7 +134,7 @@ def _parse_and_validate(output: str, evidence: dict) -> dict:
 
 def _fallback(report: dict, status: str) -> dict:
     return {
-        'version': '1.2.5', 'status': status, 'ai_model_used': False,
+        'version': '1.2.6', 'status': status, 'ai_model_used': False,
         'symbol': report.get('symbol'), 'baseline_analyst_report': report,
         'recommendation_eligible': False, 'investment_action': 'NO_BUY_HOLD_SELL_RECOMMENDATION',
         'read_only': True, 'trading_enabled': False, 'autopilot_enabled': False,
@@ -162,6 +162,66 @@ async def _gemini_request(key: str, model: str, payload: dict, evidence: dict) -
         return None, 'REQUEST_OR_RESPONSE_ERROR'
 
 
+def _safe_bull_thesis(evidence: dict) -> dict:
+    """Deterministic replacement for an unsupported peer-comparison bull case.
+
+    This is a research scenario, NOT a recommendation or growth forecast.
+    """
+    financial = evidence.get('financial_health') or {}
+    choices = (
+        ('ttm_free_cash_flow_usd', 'free cash flow'),
+        ('ttm_net_income_usd', 'net income'),
+        ('ttm_revenue_usd', 'revenue'),
+    )
+    for key, label in choices:
+        value = financial.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if value > 0:
+                return {
+                    'text': ('A conditional bullish research scenario would require independently '
+                             'verified fundamentals and evidence that the business can sustain '
+                             'its reported results. The supplied trailing-twelve-month '
+                             f'{label} is ${value:,.0f}; this single observation does not '
+                             'establish growth, relative valuation, or future performance.'),
+                    'evidence_paths': ['financial_health.' + key],
+                }
+    gaps = (evidence.get('evidence_quality') or {}).get('missing_evidence')
+    if isinstance(gaps, list) and gaps:
+        return {
+            'text': ('A bullish scenario cannot be established from the available evidence. '
+                     'A more favorable assessment would require independently verified '
+                     'financial results and supporting valuation context; the missing '
+                     'information is uncertainty, not proof of future performance.'),
+            'evidence_paths': ['evidence_quality.missing_evidence'],
+        }
+    raise EvidenceValidationError('bull_thesis:NO_SAFE_EVIDENCE')
+
+
+def _validate_with_targeted_repair(output: str, evidence: dict) -> tuple[dict | None, str]:
+    """Repair only a known unsupported bull comparison, without another AI call.
+
+    All other validation failures remain hard failures. Never rewrite a whole
+    model report or quietly accept an unsupported statement.
+    """
+    try:
+        return _parse_and_validate(output, evidence), 'OK'
+    except EvidenceValidationError as exc:
+        original_code = str(exc)
+        if original_code != 'bull_thesis:UNSUPPORTED_RULE_03':
+            return None, 'REJECTED:' + original_code
+        try:
+            parsed = json.loads(output)
+            if not isinstance(parsed, dict) or not isinstance(parsed.get('bull_thesis'), dict):
+                return None, 'REJECTED:' + original_code
+            repaired = dict(parsed)
+            repaired['bull_thesis'] = _safe_bull_thesis(evidence)
+            return _validate_response(repaired, evidence), 'OK_WITH_SAFE_BULL_REPLACEMENT'
+        except (EvidenceValidationError, ValueError, TypeError) as repair_error:
+            if isinstance(repair_error, EvidenceValidationError):
+                return None, 'REJECTED_AFTER_SAFE_REPAIR:' + str(repair_error)
+            return None, 'REJECTED:' + original_code
+
+
 async def _groq_request(key: str, model: str, evidence: dict) -> tuple[dict | None, str]:
     if not re.fullmatch(r'[a-zA-Z0-9._/-]{2,100}', model):
         return None, 'INVALID_MODEL_CONFIGURATION'
@@ -169,52 +229,38 @@ async def _groq_request(key: str, model: str, evidence: dict) -> tuple[dict | No
                    + ', '.join(_FIELDS) + '. Each key maps to an object containing '
                    'text (15-1400 characters) and evidence_paths (array of allowed paths). '
                    'Use only nonempty evidence paths and topic-relevant citations. '
-                   'A lack of evidence is uncertainty, not a negative investment conclusion.')
+                   'The bull thesis must NOT compare the company to peers, the market, '
+                   'industry, sector, or benchmarks. Instead describe a conditional '
+                   'scenario supported by the supplied TTM financial figures, without '
+                   'claiming growth or future results. The bear thesis must describe '
+                   'uncertainty, not invent a negative forecast.')
     evidence_message = ('Allowed evidence paths: ' + ', '.join(sorted(_ALLOWED_PATHS))
                         + '\nEvidence JSON: ' + json.dumps(evidence, ensure_ascii=True, allow_nan=False))
-    messages = [
-        {'role': 'system', 'content': instruction},
-        {'role': 'user', 'content': evidence_message},
-    ]
+    request = {
+        'model': model,
+        'messages': [
+            {'role': 'system', 'content': instruction},
+            {'role': 'user', 'content': evidence_message},
+        ],
+        'temperature': 0,
+        'max_completion_tokens': 3000,
+        'response_format': {'type': 'json_object'},
+    }
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(18.0, connect=5.0)) as client:
-            for attempt in range(2):
-                request = {
-                    'model': model,
-                    'messages': messages,
-                    'temperature': 0.1 if attempt == 0 else 0,
-                    'max_completion_tokens': 3000,
-                    'response_format': {'type': 'json_object'},
-                }
-                response = await client.post(
-                    'https://api.groq.com/openai/v1/chat/completions',
-                    headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
-                    json=request)
-                if response.status_code != 200:
-                    return None, f'HTTP_{response.status_code}'
-                body = response.json()
-                output = body['choices'][0]['message']['content']
-                if not isinstance(output, str) or not output:
-                    return None, 'EMPTY_OUTPUT'
-                try:
-                    result = _parse_and_validate(output, evidence)
-                    return result, 'OK' if attempt == 0 else 'OK_AFTER_CORRECTION'
-                except EvidenceValidationError as exc:
-                    code = str(exc)
-                    if attempt == 1:
-                        return None, 'REJECTED_AFTER_CORRECTION:' + code
-                    # One fresh correction request, with no rejected output echoed.
-                    # The model receives only the bounded diagnostic code.
-                    messages = messages + [{'role': 'user', 'content':
-                        'Your previous report failed validation (' + code + '). '
-                        'Regenerate all seven sections from the SAME evidence. '
-                        'Avoid unsupported comparisons, growth claims, corporate events, '
-                        'and negative risk conclusions inferred from missing data. '
-                        'Cite only available paths relevant to each section. '
-                        'Return the exact JSON structure.'}]
+            response = await client.post(
+                'https://api.groq.com/openai/v1/chat/completions',
+                headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
+                json=request)
+        if response.status_code != 200:
+            return None, f'HTTP_{response.status_code}'
+        body = response.json()
+        output = body['choices'][0]['message']['content']
+        if not isinstance(output, str) or not output:
+            return None, 'EMPTY_OUTPUT'
+        return _validate_with_targeted_repair(output, evidence)
     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
         return None, 'REQUEST_OR_RESPONSE_ERROR'
-    return None, 'REQUEST_OR_RESPONSE_ERROR'
 
 
 async def generate_ai_report(report: dict) -> dict:
@@ -275,7 +321,7 @@ async def generate_ai_report(report: dict) -> dict:
         status = 'AI_NOT_CONFIGURED' if not (gemini_key or groq_key) else 'AI_UNAVAILABLE_OR_OUTPUT_REJECTED'
         return {**_fallback(report, status), 'provider_attempts': attempts}
     return {
-        'version': '1.2.5', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
+        'version': '1.2.6', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
         'provider': provider, 'model': model, 'symbol': report.get('symbol'),
         'sections': sections, 'provider_attempts': attempts,
         'citation_note': 'Evidence paths refer to the deterministic analyst report; claims remain unverified.',
