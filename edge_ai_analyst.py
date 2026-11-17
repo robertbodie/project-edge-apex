@@ -1,4 +1,4 @@
-"""EDGE Apex v1.1.3: read-only, evidence-constrained optional Google Gemini analyst.
+"""EDGE Apex v1.2.4: read-only, evidence-constrained Groq-first analyst with conservative evidence validation.
 
 No orders, portfolio writes, trading signals, or autonomous tool access.
 """
@@ -35,7 +35,7 @@ position sizing, or executable orders. Use the supplied evidence path vocabulary
 Output only a JSON object with the seven required sections. Each section must be
 an object {"text":string,"evidence_paths":array of strings}. Cite only allowed paths.
 Every substantive factual claim must have a path. When evidence is insufficient,
-state the gap rather than guessing. Never claim growth, demand trends, industry-relative valuation, consensus, or an actual corporate event unless directly provided by an allowed evidence path. Conditional possibilities must be explicitly labeled as hypothetical. Do not describe a source as independently verified. No Markdown or external URLs.'''
+state the gap rather than guessing. Never claim growth, demand trends, industry-relative valuation, consensus, or an actual corporate event unless directly provided by an allowed evidence path. Conditional possibilities must be explicitly labeled as hypothetical. Do not describe a source as independently verified. Missing evidence establishes uncertainty, NOT higher downside risk, overvaluation, volatility, or a negative forecast. Never call a multiple high/low, expensive/cheap, premium/discounted, or above/below historical norms without comparison evidence. Do not infer growth or momentum in fundamentals from one TTM value. Never claim a future or completed event. No Markdown or external URLs.''' 
 
 
 def _compact_evidence(report: dict) -> dict:
@@ -56,44 +56,81 @@ def _compact_evidence(report: dict) -> dict:
     }
 
 
-def _validate_response(content: Any) -> dict:
+# Conservative rules: these detect unsupported language, not independent truth.
+# Do not treat issuer SEC filings, model output, or matching issuer figures as
+# independent confirmation. Whitelisted evidence contains NO peer comparisons,
+# historical valuation distributions, forward forecasts or verified events.
+_UNSUPPORTED = (
+    r"\b(?:higher|lower|above|below|premium|discount(?:ed)?|expensive|cheap|rich|stretched|attractive|undervalued|overvalued)\b.{0,65}\b(?:valuation|multiple|p/?e|p/?s|historical|sector|peer|industry|average|norm|fair value)\b",
+    r"\b(?:valuation|multiple|p/?e|p/?s)\b.{0,65}\b(?:higher|lower|above|below|premium|discount(?:ed)?|expensive|cheap|rich|stretched|attractive|undervalued|overvalued|historical|sector|peer|industry|average|norm)\b",
+    r"\b(?:compared (?:to|with)|relative to|versus|outperform(?:s|ed|ing)?|underperform(?:s|ed|ing)?)\b.{0,90}\b(?:industry|sector|peer|competitor|market|historical|average|benchmark)\b",
+    r"\b(?:revenue|sales|earnings|profit|demand|cash flow|margins?)\b.{0,45}\b(?:growth|grew|grown|growing|accelerat(?:ed|ing|es)|increas(?:ed|ing|es)|declin(?:ed|ing|es)|decreas(?:ed|ing|es)|expan(?:ded|ding|ds)|contract(?:ed|ing|s))\b",
+    r"\b(?:growth|accelerat(?:ed|ing|es)|increas(?:ed|ing|es)|declin(?:ed|ing|es)|decreas(?:ed|ing|es))\b.{0,45}\b(?:revenue|sales|earnings|profit|demand|cash flow|margins?)\b",
+    r"\b(?:confirmed|announced|completed|finalized|reported)\b.{0,60}\b(?:acquisition|merger|resignation|ceo transition|executive departure|takeover)\b",
+    r"\b(?:acquisition|merger|resignation|ceo transition|executive departure|takeover)\b.{0,60}\b(?:confirmed|announced|completed|finalized)\b",
+    r"\b(?:missing|lack of|absence of|unverified|uncertain|incomplete)\b.{0,95}\b(?:increases? downside|higher downside|greater downside|more volatile|higher risk of loss|likely to fall|bearish signal)\b",
+    r"\b(?:increases? downside|higher downside|greater downside|more volatile|higher risk of loss|likely to fall|bearish signal)\b.{0,95}\b(?:missing|lack of|absence of|unverified|uncertain|incomplete)\b",
+    r"\b(?:consensus|analysts? expect|price target|fair value estimate|forecast(?:ed)? earnings|forward p/?e|probability of|guaranteed)\b",
+    r"\b(?:buy|sell|hold)\s+(?:now|the stock|shares)|\b(?:entry price|stop.loss|position sizing|take profit)\b",
+)
+
+# Each section must reference evidence relevant to its topic. An explicit
+# evidence gap is an acceptable basis for cautious commentary.
+_SECTION_PATHS = {
+    'executive_summary': {'executive_assessment.decision', 'evidence_quality.missing_evidence'},
+    'bull_thesis': {'financial_health.ttm_revenue_usd', 'financial_health.ttm_net_income_usd',
+                    'financial_health.ttm_net_margin_percent', 'financial_health.ttm_free_cash_flow_usd',
+                    'evidence_quality.missing_evidence'},
+    'bear_thesis': {'valuation_context.observations', 'financial_health.ttm_net_income_usd',
+                    'financial_health.ttm_net_margin_percent', 'financial_health.ttm_free_cash_flow_usd',
+                    'evidence_quality.missing_evidence'},
+    'valuation_discussion': {'valuation_context.observations', 'evidence_quality.missing_evidence'},
+    'technical_discussion': {'technical_context.confirmation_state', 'evidence_quality.missing_evidence'},
+    'catalyst_discussion': {'corporate_catalysts.status', 'evidence_quality.missing_evidence'},
+    'what_would_change_the_assessment': {'evidence_quality.missing_evidence',
+                                         'financial_reconciliation.status', 'executive_assessment.decision'},
+}
+
+
+def _validate_response(content: Any, evidence: dict | None = None) -> dict:
     if not isinstance(content, dict) or set(content) != set(_FIELDS):
         raise ValueError('Unexpected analyst report sections')
     for field in _FIELDS:
         item = content[field]
         if not isinstance(item, dict) or set(item) != {'text', 'evidence_paths'}:
             raise ValueError('Invalid section shape')
-        statement = item['text']
-        paths = item['evidence_paths']
+        statement, paths = item['text'], item['evidence_paths']
         if not isinstance(statement, str) or not 15 <= len(statement) <= 1400:
             raise ValueError('Invalid section text')
-        if not isinstance(paths, list) or len(paths) > 8 or any(p not in _ALLOWED_PATHS for p in paths):
-            raise ValueError('Invalid citation path')
-        if re.search(r'\b(buy now|sell now|guaranteed return)\b', statement, re.I):
-            raise ValueError('Disallowed trading directive')
-        # Reject high-risk unsupported assertions, not merely malformed citations.
-        lower = statement.lower()
-        unsupported = (
-            r'\b(?:relative to|compared (?:with|to)|versus) (?:the )?(?:broader )?(?:semiconductor|industry|sector|peers|competitors)\b',
-            r'\b(?:revenue|sales|earnings|profit|demand) (?:has |have )?(?:grown|increased|accelerated|declined|decreased)\b',
-            r'\b(?:revenue|sales|earnings|profit|demand) growth (?:shows|demonstrates|suggests|indicates|confirms)\b',
-            r'\b(?:confirmed|announced|completed) (?:acquisition|merger|resignation|ceo transition)\b',
-        )
-        if any(re.search(pattern, lower) for pattern in unsupported):
-            raise ValueError('Unsupported comparison, trend, or corporate-event assertion')
+        if (not isinstance(paths, list) or not paths or len(paths) > 8 or
+                any(not isinstance(p, str) or p not in _ALLOWED_PATHS for p in paths)):
+            raise ValueError('Missing or invalid citation path')
+        if not set(paths).intersection(_SECTION_PATHS[field]):
+            raise ValueError('Section lacks topic-relevant evidence')
+        if any(re.search(pattern, statement, re.I) for pattern in _UNSUPPORTED):
+            raise ValueError('Unsupported inference or recommendation')
+        if evidence is not None:
+            # A path must point to an actual, nonempty evidence value. Missing
+            # evidence is allowed when explicitly listed in the evidence manifest.
+            for path in paths:
+                root, key = path.split('.', 1)
+                node = evidence.get(root)
+                value = node.get(key) if isinstance(node, dict) else None
+                if value is None or value == '' or value == []:
+                    raise ValueError('Citation references unavailable evidence')
     return content
 
 
 def _fallback(report: dict, status: str) -> dict:
     return {
-        'version': '1.1.3', 'status': status, 'ai_model_used': False,
+        'version': '1.2.4', 'status': status, 'ai_model_used': False,
         'symbol': report.get('symbol'), 'baseline_analyst_report': report,
         'recommendation_eligible': False, 'investment_action': 'NO_BUY_HOLD_SELL_RECOMMENDATION',
         'read_only': True, 'trading_enabled': False, 'autopilot_enabled': False,
     }
 
 
-async def _gemini_request(key: str, model: str, payload: dict) -> tuple[dict | None, str]:
+async def _gemini_request(key: str, model: str, payload: dict, evidence: dict) -> tuple[dict | None, str]:
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(18.0, connect=5.0)) as client:
             response = await client.post(
@@ -107,7 +144,7 @@ async def _gemini_request(key: str, model: str, payload: dict) -> tuple[dict | N
         output = ''.join(part.get('text', '') for part in parts if isinstance(part, dict))
         if not output:
             return None, 'EMPTY_OUTPUT'
-        return _validate_response(json.loads(output)), 'OK'
+        return _validate_response(json.loads(output), evidence), 'OK'
     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
         return None, 'REQUEST_OR_VALIDATION_FAILED'
 
@@ -142,7 +179,7 @@ async def _groq_request(key: str, model: str, evidence: dict) -> tuple[dict | No
         output = body['choices'][0]['message']['content']
         if not isinstance(output, str) or not output:
             return None, 'EMPTY_OUTPUT'
-        return _validate_response(json.loads(output)), 'OK'
+        return _validate_response(json.loads(output), evidence), 'OK'
     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
         return None, 'REQUEST_OR_VALIDATION_FAILED'
 
@@ -196,7 +233,7 @@ async def generate_ai_report(report: dict) -> dict:
                 'generationConfig': {'temperature': 0, 'responseMimeType': 'application/json',
                                      'responseSchema': schema, 'maxOutputTokens': 3000},
             }
-            sections, status = await _gemini_request(gemini_key, gemini_model, payload)
+            sections, status = await _gemini_request(gemini_key, gemini_model, payload, evidence)
             attempts.append({'provider': 'gemini', 'status': status})
             if sections is not None:
                 provider, model = 'gemini', gemini_model
@@ -205,7 +242,7 @@ async def generate_ai_report(report: dict) -> dict:
         status = 'AI_NOT_CONFIGURED' if not (gemini_key or groq_key) else 'AI_UNAVAILABLE_OR_OUTPUT_REJECTED'
         return {**_fallback(report, status), 'provider_attempts': attempts}
     return {
-        'version': '1.1.3', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
+        'version': '1.2.4', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
         'provider': provider, 'model': model, 'symbol': report.get('symbol'),
         'sections': sections, 'provider_attempts': attempts,
         'citation_note': 'Evidence paths refer to the deterministic analyst report; claims remain unverified.',
