@@ -1,4 +1,4 @@
-"""EDGE Apex v1.3.2 — bounded, read-only Opportunity Radar with optional AI research.
+"""EDGE Apex v1.3.5 — bounded, read-only Opportunity Radar with optional AI research.
 
 Uses existing scanner and analyst functions directly. No orders, DB writes,
 scheduling, or trade recommendations. Router must remain token-protected in app.py.
@@ -15,7 +15,7 @@ from research_narratives import research_narrative, build_analyst_report
 from edge_ai_analyst import generate_ai_report
 
 router = APIRouter(prefix="/api/radar", tags=["opportunity-radar"])
-VERSION = "1.3.2"
+VERSION = "1.3.5"
 _SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,14}$")
 _SECTIONS = (
     "executive_summary", "bull_thesis", "bear_thesis", "valuation_discussion",
@@ -128,7 +128,13 @@ async def _research_one(candidate):
             raise ValueError("Invalid AI report structure")
         # Provider output remains explicitly unverified; never promote to a
         # buy/sell/hold signal regardless of AI-generated wording.
-        report = {key: _safe_section(ai, key) for key in _SECTIONS}
+        raw_sections = ai.get("sections")
+        if ai.get("ai_model_used") is True and not isinstance(raw_sections, dict):
+            raise ValueError("AI report missing sections")
+        source_sections = raw_sections if isinstance(raw_sections, dict) else {}
+        report = {key: _safe_section(source_sections, key) for key in _SECTIONS}
+        if ai.get("ai_model_used") is True and any(report[key] is None for key in _SECTIONS):
+            raise ValueError("AI report contains incomplete sections")
         return {
             "symbol": symbol,
             "status": "GENERATED_UNVERIFIED" if ai.get("ai_model_used") is True else "DETERMINISTIC_FALLBACK",
