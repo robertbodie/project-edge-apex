@@ -499,3 +499,67 @@ async def edge_ai_analyst(symbol: str = Query(..., min_length=1, max_length=15))
     snapshot = await research_narrative(symbol=symbol)
     baseline = build_analyst_report(snapshot)
     return await generate_ai_report(baseline)
+
+
+# --- EDGE Apex v1.1.1: Gemini model discovery (read-only diagnostics) ---
+@router.get('/analyst/ai/models', tags=['edge-ai-analyst'])
+async def edge_gemini_models():
+    """List models available to the configured Gemini API key; never expose credentials."""
+    import os
+    import re
+
+    key = os.getenv('GEMINI_API_KEY', '').strip()
+    configured = os.getenv('EDGE_AI_MODEL', '').strip()
+    effective = configured or 'gemini-2.5-flash'
+    result = {
+        'version': '1.1.1',
+        'gemini_key_configured': bool(key),
+        'edge_ai_model_configured': bool(configured),
+        'configured_model': configured or None,
+        'effective_model': effective,
+        'models': [],
+        'read_only': True,
+        'trading_enabled': False,
+        'autopilot_enabled': False,
+    }
+    if not key:
+        return {**result, 'status': 'AI_NOT_CONFIGURED'}
+    try:
+        # One request; no pagination or repeated calls, to bound diagnostics.
+        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=5.0)) as client:
+            response = await client.get(
+                'https://generativelanguage.googleapis.com/v1beta/models',
+                headers={'x-goog-api-key': key},
+                params={'pageSize': 100},
+            )
+        if response.status_code != 200:
+            # Do not echo provider error bodies: they can contain project details.
+            return {**result, 'status': 'PROVIDER_HTTP_ERROR',
+                    'provider_http_status': response.status_code}
+        payload = response.json()
+        models = payload.get('models', [])
+        if not isinstance(models, list):
+            return {**result, 'status': 'UNEXPECTED_PROVIDER_RESPONSE'}
+        for item in models:
+            if not isinstance(item, dict):
+                continue
+            name = item.get('name')
+            methods = item.get('supportedGenerationMethods', [])
+            if not isinstance(name, str) or not re.fullmatch(r'models/[a-zA-Z0-9._-]{2,100}', name):
+                continue
+            if not isinstance(methods, list):
+                methods = []
+            result['models'].append({
+                'name': name,
+                'generate_content_supported': 'generateContent' in methods,
+            })
+        result['configured_model_listed'] = any(
+            m['name'] == 'models/' + effective for m in result['models'])
+        result['configured_model_supports_generate_content'] = any(
+            m['name'] == 'models/' + effective and m['generate_content_supported']
+            for m in result['models'])
+        result['more_models_available'] = bool(payload.get('nextPageToken'))
+        result['status'] = 'OK'
+        return result
+    except (httpx.HTTPError, ValueError, TypeError):
+        return {**result, 'status': 'MODEL_DISCOVERY_FAILED'}
