@@ -26,7 +26,7 @@ from historical_research import router as historical_research_router
 from valuation_research import router as valuation_research_router
 from research_intelligence import router as research_intelligence_router
 from research_narratives import router as research_narratives_router
-VERSION = "1.4.7"
+VERSION = "1.4.8"
 PAPER_URL = "https://paper-api.alpaca.markets"
 BASE_DIR = Path(__file__).resolve().parent
 RISK_PER_TRADE = 0.005
