@@ -1,4 +1,4 @@
-"""EDGE Apex v1.3.1 — bounded, read-only Opportunity Radar with optional AI research.
+"""EDGE Apex v1.3.2 — bounded, read-only Opportunity Radar with optional AI research.
 
 Uses existing scanner and analyst functions directly. No orders, DB writes,
 scheduling, or trade recommendations. Router must remain token-protected in app.py.
@@ -15,7 +15,7 @@ from research_narratives import research_narrative, build_analyst_report
 from edge_ai_analyst import generate_ai_report
 
 router = APIRouter(prefix="/api/radar", tags=["opportunity-radar"])
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 _SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,14}$")
 _SECTIONS = (
     "executive_summary", "bull_thesis", "bear_thesis", "valuation_discussion",
@@ -94,6 +94,26 @@ def _safe_section(report, name):
     return {"text": content[:1800], "evidence_paths": paths[:8] if isinstance(paths, list) else []}
 
 
+
+def _safe_provider_attempts(attempts):
+    """Expose bounded failure codes so AI fallback can be diagnosed safely."""
+    if not isinstance(attempts, list):
+        return []
+    safe = []
+    for attempt in attempts[:2]:
+        if not isinstance(attempt, dict):
+            continue
+        provider = attempt.get("provider")
+        status = attempt.get("status")
+        if provider not in ("groq", "gemini") or not isinstance(status, str):
+            continue
+        # The analyst uses fixed diagnostic strings and field/rule identifiers.
+        # Reject anything that might contain provider output or secrets.
+        if len(status) > 120 or not re.fullmatch(r"[A-Za-z0-9_:.-]+", status):
+            status = "DIAGNOSTIC_REDACTED"
+        safe.append({"provider": provider, "status": status})
+    return safe
+
 async def _research_one(candidate):
     """Fail independently per symbol; do not let one issuer stop the radar."""
     symbol = candidate["symbol"]
@@ -116,6 +136,9 @@ async def _research_one(candidate):
             "provider": ai.get("provider"),
             "model": ai.get("model"),
             "report_status": ai.get("status"),
+            # Only predefined diagnostic codes, never provider response bodies,
+            # generated text, tokens, headers or raw issuer evidence.
+            "provider_attempts": _safe_provider_attempts(ai.get("provider_attempts")),
             "sections": report,
             "evidence_quality": baseline.get("evidence_quality"),
             "research_decision": "WAIT_FOR_RESEARCH",
