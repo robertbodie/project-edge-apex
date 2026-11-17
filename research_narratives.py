@@ -1,10 +1,11 @@
-"""EDGE Apex v0.9.17 — one valuation snapshot, technical evidence, SEC filing events.
+"""EDGE Apex v0.9.18 — one valuation snapshot, technical evidence, SEC filing content.
 
 Replace research_narratives.py with this file. Read-only; no orders or writes.
 SEC submissions are historical filing events, NOT upcoming earnings or news.
 """
 import datetime as dt
 import re
+from html.parser import HTMLParser
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query
@@ -81,7 +82,7 @@ def compose_narrative(intelligence, valuation):
              "forward_earnings_and_consensus_estimates_missing",
              "fair_value_model_missing"]
     return {
-        "version": "0.9.17", "symbol": valuation.get("symbol"),
+        "version": "0.9.18", "symbol": valuation.get("symbol"),
         "narrative_type": "DETERMINISTIC_EVIDENCE_SUMMARY_NOT_GENERATIVE_AI",
         "research_signal": intelligence.get("research_signal"),
         "bull_case_observations": bull, "bear_case_and_valuation_risks": bear,
@@ -127,6 +128,138 @@ def _filing_events(submissions, limit=10):
     return events
 
 
+
+
+class _VisibleText(HTMLParser):
+    """Extract visible text from bounded SEC HTML; never execute markup."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.hidden = 0
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style", "noscript"):
+            self.hidden += 1
+        elif tag in ("p", "div", "tr", "br", "h1", "h2", "h3"):
+            self.parts.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "noscript") and self.hidden:
+            self.hidden -= 1
+        elif tag in ("p", "div", "tr", "h1", "h2", "h3"):
+            self.parts.append(" ")
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def _safe_document_url(cik, accession, document):
+    """Only construct SEC archive URLs from validated submission metadata."""
+    if not str(cik).isdigit():
+        return None
+    if not isinstance(accession, str) or not re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession):
+        return None
+    if not isinstance(document, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", document):
+        return None
+    if ".." in document or not document.lower().endswith((".htm", ".html", ".txt")):
+        return None
+    return f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/{document}"
+
+
+def _event_type_from_items(items):
+    """8-K items are SEC filing metadata, not sentiment or future predictions."""
+    if "2.02" in items:
+        return "REPORTED_RESULTS_DISCLOSURE"
+    if "1.01" in items:
+        return "MATERIAL_AGREEMENT_DISCLOSURE"
+    if "5.02" in items:
+        return "LEADERSHIP_OR_DIRECTOR_DISCLOSURE"
+    if "8.01" in items:
+        return "OTHER_EVENTS_DISCLOSURE"
+    return "OTHER_8K_DISCLOSURE"
+
+
+async def _filing_content_evidence(submissions, cik, max_filings=3):
+    """Read up to 3 recent 8-K primary documents; fail closed on SEC errors.
+
+    This confirms accessible filing content, NOT the truth of the disclosure,
+    the nature of attached exhibits, or likely stock-price impact.
+    """
+    recent = ((submissions.get("filings") or {}).get("recent") or {})
+    forms = recent.get("form") or []
+    accessions = recent.get("accessionNumber") or []
+    documents = recent.get("primaryDocument") or []
+    dates = recent.get("filingDate") or []
+    items_column = recent.get("items") or []
+    today = dt.datetime.now(UTC).date()
+    output = []
+    headers = _headers()
+    async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+        for i, form in enumerate(forms):
+            if form not in ("8-K", "8-K/A"):
+                continue
+            if len(output) >= max_filings:
+                break
+            if i >= min(len(accessions), len(documents), len(dates)):
+                continue
+            try:
+                filed = dt.date.fromisoformat(dates[i])
+                if not 0 <= (today - filed).days <= 180:
+                    continue
+            except (ValueError, TypeError):
+                continue
+            url = _safe_document_url(cik, accessions[i], documents[i])
+            if url is None:
+                continue
+            raw_items = items_column[i] if i < len(items_column) else ""
+            items = sorted(set(re.findall(r"(?<!\d)\d{1,2}\.\d{2}(?!\d)", raw_items if isinstance(raw_items, str) else "")))
+            record = {
+                "form": form, "filing_date": dates[i], "accession": accessions[i],
+                "source_url": url, "sec_reported_items": items,
+                "event_category": _event_type_from_items(items),
+                "document_status": "UNAVAILABLE", "content_evidence": None,
+                "market_impact": "UNKNOWN", "sentiment": "NOT_ASSESSED",
+                "upcoming_earnings_date": None,
+            }
+            try:
+                async with client.stream("GET", url, headers=headers) as response:
+                    if response.status_code != 200:
+                        record["document_status"] = f"HTTP_{response.status_code}"
+                    else:
+                        content = bytearray()
+                        too_large = False
+                        async for chunk in response.aiter_bytes():
+                            content.extend(chunk)
+                            if len(content) > 1_000_000:
+                                too_large = True
+                                break
+                        if too_large:
+                            record["document_status"] = "DOCUMENT_TOO_LARGE"
+                        else:
+                            html = content.decode("utf-8", errors="replace")
+                            parser = _VisibleText()
+                            parser.feed(html)
+                            text = re.sub(r"\s+", " ", " ".join(parser.parts)).strip()
+                            # SEC filing item metadata is authoritative for item labels;
+                            # text inspection only confirms the fetched document is readable.
+                            if len(text) >= 100:
+                                record["document_status"] = "CONTENT_RETRIEVED"
+                                record["content_evidence"] = {
+                                    "characters_extracted": len(text),
+                                    "item_heading_matches": sorted(set(re.findall(
+                                        r"\bItem\s+(\d{1,2}\.\d{2})\b", text, re.I
+                                    )))[:20],
+                                    "note": "Item codes from SEC submissions metadata; content retrieval is not exhibit analysis."
+                                }
+                            else:
+                                record["document_status"] = "INSUFFICIENT_READABLE_TEXT"
+            except (httpx.RequestError, UnicodeError, ValueError):
+                record["document_status"] = "PROVIDER_OR_PARSE_ERROR"
+            output.append(record)
+    return output
+
+
 @router.get("/narrative")
 async def research_narrative(symbol: str = Query(..., min_length=1, max_length=15)):
     symbol = symbol.strip().upper()
@@ -170,6 +303,7 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
     narrative = compose_narrative(intelligence, valuation)
 
     events, events_status = [], "UNAVAILABLE"
+    content_events, content_status = [], "UNAVAILABLE"
     cik = str(valuation.get("cik") or "")
     if cik.isdigit():
         try:
@@ -178,6 +312,8 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
             if isinstance(submissions, dict):
                 events = _filing_events(submissions)
                 events_status = "AVAILABLE" if events else "NO_RECENT_MATCHING_FILINGS"
+                content_events = await _filing_content_evidence(submissions, cik)
+                content_status = "AVAILABLE" if content_events else "NO_ELIGIBLE_RECENT_8K"
         except (HTTPException, ValueError, TypeError):
             events_status = "PROVIDER_UNAVAILABLE"
 
@@ -187,6 +323,9 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
                      "valuation_research_calls": 1,
                      "technical_daily_bar_session_matches_valuation": same_session,
                      "same_atomic_provider_snapshot": False},
+        "filing_content_intelligence": {"source": "SEC_EDGAR_ARCHIVES_AND_SUBMISSIONS",
+            "status": content_status, "events": content_events,
+            "note": "SEC item codes are disclosure categories, not earnings surprises, stock-price catalysts, or predictions. Exhibits are not inspected."},
         "filing_events": {"source": "SEC_EDGAR_SUBMISSIONS", "status": events_status,
                           "events": events, "upcoming_earnings_date": None,
                           "verified_news": [], "forward_catalysts": [],
@@ -203,6 +342,7 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
             "Valuation is fetched once, but its underlying SEC and Alpaca requests are not atomic.",
             "Technical candles are fetched separately; same session does not guarantee identical price snapshots.",
             "SEC submissions are filing events, not verified news summaries or future earnings dates.",
+            "Only up to three 8-K primary documents are fetched, each limited to 1 MB; exhibits are not analyzed.",
             "Financial data, share-class coverage and corporate actions remain independently unverified.",
         ],
     })
