@@ -464,3 +464,4 @@ async def resume(authorized: bool = Depends(token_check)):
 def version():
     return {"name": "EDGE Apex", "version": VERSION, "mode": "paper",
             "execution": "disabled", "database": "postgresql"}
+    
