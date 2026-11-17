@@ -1,4 +1,4 @@
-"""EDGE Apex v1.2.6: read-only, evidence-constrained Groq-first analyst with conservative evidence validation.
+"""EDGE Apex v1.2.7: read-only, evidence-constrained Groq-first analyst with conservative evidence validation.
 
 No orders, portfolio writes, trading signals, or autonomous tool access.
 """
@@ -134,7 +134,7 @@ def _parse_and_validate(output: str, evidence: dict) -> dict:
 
 def _fallback(report: dict, status: str) -> dict:
     return {
-        'version': '1.2.6', 'status': status, 'ai_model_used': False,
+        'version': '1.2.7', 'status': status, 'ai_model_used': False,
         'symbol': report.get('symbol'), 'baseline_analyst_report': report,
         'recommendation_eligible': False, 'investment_action': 'NO_BUY_HOLD_SELL_RECOMMENDATION',
         'read_only': True, 'trading_enabled': False, 'autopilot_enabled': False,
@@ -197,29 +197,62 @@ def _safe_bull_thesis(evidence: dict) -> dict:
     raise EvidenceValidationError('bull_thesis:NO_SAFE_EVIDENCE')
 
 
-def _validate_with_targeted_repair(output: str, evidence: dict) -> tuple[dict | None, str]:
-    """Repair only a known unsupported bull comparison, without another AI call.
+def _safe_assessment_requirements(evidence: dict) -> dict:
+    """Describe evidence requirements, never assert an unavailable forecast."""
+    gaps = (evidence.get('evidence_quality') or {}).get('missing_evidence')
+    if isinstance(gaps, list) and gaps:
+        return {
+            'text': ('The assessment could change after independent checks resolve the '
+                     'documented evidence gaps, including corroboration and a defensible '
+                     'valuation methodology. Until those checks are completed, the '
+                     'available evidence does not support a directional investment conclusion.'),
+            'evidence_paths': ['evidence_quality.missing_evidence'],
+        }
+    decision = (evidence.get('executive_assessment') or {}).get('decision')
+    if isinstance(decision, str) and decision:
+        return {
+            'text': ('The current decision remains WAIT_FOR_RESEARCH. A different '
+                     'assessment would require new, independently checked evidence; '
+                     'the present material alone does not establish a directional view.'),
+            'evidence_paths': ['executive_assessment.decision'],
+        }
+    raise EvidenceValidationError('what_would_change_the_assessment:NO_SAFE_EVIDENCE')
 
-    All other validation failures remain hard failures. Never rewrite a whole
-    model report or quietly accept an unsupported statement.
-    """
+
+def _validate_with_targeted_repair(output: str, evidence: dict) -> tuple[dict | None, str]:
+    """Repair two narrowly defined sections; never accept unchecked remaining text."""
     try:
-        return _parse_and_validate(output, evidence), 'OK'
-    except EvidenceValidationError as exc:
-        original_code = str(exc)
-        if original_code != 'bull_thesis:UNSUPPORTED_RULE_03':
-            return None, 'REJECTED:' + original_code
+        parsed = json.loads(output)
+    except (ValueError, TypeError):
+        return None, 'REJECTED:REPORT:INVALID_JSON'
+    if not isinstance(parsed, dict):
+        return None, 'REJECTED:REPORT:SECTION_KEYS'
+    repaired = dict(parsed)
+    repairs = []
+    for _ in range(3):  # at most two distinct replacements and one final check
         try:
-            parsed = json.loads(output)
-            if not isinstance(parsed, dict) or not isinstance(parsed.get('bull_thesis'), dict):
-                return None, 'REJECTED:' + original_code
-            repaired = dict(parsed)
-            repaired['bull_thesis'] = _safe_bull_thesis(evidence)
-            return _validate_response(repaired, evidence), 'OK_WITH_SAFE_BULL_REPLACEMENT'
-        except (EvidenceValidationError, ValueError, TypeError) as repair_error:
-            if isinstance(repair_error, EvidenceValidationError):
-                return None, 'REJECTED_AFTER_SAFE_REPAIR:' + str(repair_error)
-            return None, 'REJECTED:' + original_code
+            validated = _validate_response(repaired, evidence)
+            if not repairs:
+                return validated, 'OK'
+            return validated, 'OK_WITH_SAFE_' + '_AND_'.join(repairs) + '_REPLACEMENT'
+        except EvidenceValidationError as exc:
+            code = str(exc)
+            if code == 'bull_thesis:UNSUPPORTED_RULE_03' and 'BULL' not in repairs:
+                try:
+                    repaired['bull_thesis'] = _safe_bull_thesis(evidence)
+                except EvidenceValidationError as repair_error:
+                    return None, 'REJECTED:' + str(repair_error)
+                repairs.append('BULL')
+            elif (code == 'what_would_change_the_assessment:UNSUPPORTED_RULE_10'
+                  and 'ASSESSMENT' not in repairs):
+                try:
+                    repaired['what_would_change_the_assessment'] = _safe_assessment_requirements(evidence)
+                except EvidenceValidationError as repair_error:
+                    return None, 'REJECTED:' + str(repair_error)
+                repairs.append('ASSESSMENT')
+            else:
+                return None, ('REJECTED_AFTER_SAFE_REPAIR:' if repairs else 'REJECTED:') + code
+    return None, 'REJECTED:REPAIR_LIMIT'
 
 
 async def _groq_request(key: str, model: str, evidence: dict) -> tuple[dict | None, str]:
@@ -232,8 +265,10 @@ async def _groq_request(key: str, model: str, evidence: dict) -> tuple[dict | No
                    'The bull thesis must NOT compare the company to peers, the market, '
                    'industry, sector, or benchmarks. Instead describe a conditional '
                    'scenario supported by the supplied TTM financial figures, without '
-                   'claiming growth or future results. The bear thesis must describe '
-                   'uncertainty, not invent a negative forecast.')
+                   'claiming growth or future results. In the final section, describe '
+                   'needed verification in general terms without stating any analyst consensus, '
+                   'price target, or fair value estimate as fact. The bear thesis must '
+                   'describe uncertainty, not invent a negative forecast.')
     evidence_message = ('Allowed evidence paths: ' + ', '.join(sorted(_ALLOWED_PATHS))
                         + '\nEvidence JSON: ' + json.dumps(evidence, ensure_ascii=True, allow_nan=False))
     request = {
@@ -321,7 +356,7 @@ async def generate_ai_report(report: dict) -> dict:
         status = 'AI_NOT_CONFIGURED' if not (gemini_key or groq_key) else 'AI_UNAVAILABLE_OR_OUTPUT_REJECTED'
         return {**_fallback(report, status), 'provider_attempts': attempts}
     return {
-        'version': '1.2.6', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
+        'version': '1.2.7', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
         'provider': provider, 'model': model, 'symbol': report.get('symbol'),
         'sections': sections, 'provider_attempts': attempts,
         'citation_note': 'Evidence paths refer to the deterministic analyst report; claims remain unverified.',
