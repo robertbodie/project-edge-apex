@@ -1,4 +1,4 @@
-"""EDGE Apex v1.3.3: read-only, evidence-constrained Groq-first analyst with conservative evidence validation.
+"""EDGE Apex v1.3.6: read-only, evidence-constrained Groq-first analyst with conservative evidence validation.
 
 No orders, portfolio writes, trading signals, or autonomous tool access.
 """
@@ -35,7 +35,7 @@ position sizing, or executable orders. Use the supplied evidence path vocabulary
 Output only a JSON object with the seven required sections. Each section must be
 an object {"text":string,"evidence_paths":array of strings}. Cite only allowed paths.
 Every substantive factual claim must have a path. When evidence is insufficient,
-state the gap rather than guessing. Never claim growth, demand trends, industry-relative valuation, consensus, or an actual corporate event unless directly provided by an allowed evidence path. Conditional possibilities must be explicitly labeled as hypothetical. Do not describe a source as independently verified. Missing evidence establishes uncertainty, NOT higher downside risk, overvaluation, volatility, or a negative forecast. Never call a multiple high/low, expensive/cheap, premium/discounted, or above/below historical norms without comparison evidence. Do not infer growth or momentum in fundamentals from one TTM value. Never claim a future or completed event. No Markdown or external URLs.''' 
+state the gap rather than guessing. Never claim growth, demand trends, industry-relative valuation, consensus, or an actual corporate event unless directly provided by an allowed evidence path. Conditional possibilities must be explicitly labeled as hypothetical. Do not describe a source as independently verified. Missing evidence establishes uncertainty, NOT higher downside risk, overvaluation, volatility, or a negative forecast. Never call a multiple high/low, expensive/cheap, premium/discounted, or above/below historical norms without comparison evidence. Do not infer growth or momentum in fundamentals from one TTM value. Never claim a future or completed event. WAIT_FOR_RESEARCH is EDGE Apex's internal research decision, NOT a decision by issuer executives. Missing data does not heighten downside risk or imply a price forecast. No Markdown or external URLs.''' 
 
 
 def _compact_evidence(report: dict) -> dict:
@@ -92,6 +92,36 @@ _SECTION_PATHS = {
 }
 
 
+# Post-generation semantic guardrails. These are deliberately conservative
+# phrase checks, not proof of factual accuracy. False negatives remain possible.
+_INTEGRITY_PATTERNS = (
+    # Internal research disposition must never be attributed to issuer management.
+    r"\b(?:company|issuer|management|executives?|board|ceo|leadership)\b.{0,100}\b(?:wait[_ -]for[_ -]research|decision to wait|decided to wait|recommend(?:s|ed)? waiting|research decision)\b",
+    r"\b(?:wait[_ -]for[_ -]research|decision to wait|decided to wait)\b.{0,100}\b(?:company|issuer|management|executives?|board|ceo|leadership)\b",
+    r"\b(?:executive assessment|executive decision)\b.{0,65}\b(?:company|issuer|management|executives?|board|ceo|leadership)\b",
+    # Missing information alone is not evidence of a directional price outcome.
+    r"\b(?:missing|unavailable|absent|lack(?:ing)?|insufficient|unverified|incomplete|unknown|uncertain|limited)\b.{0,130}\b(?:heighten(?:s|ed)?|elevat(?:e|es|ed)|amplif(?:y|ies|ied)|increas(?:e|es|ed)|greater|higher|more)\b.{0,45}\b(?:downside|bearish|loss(?:es)?|volatility|price risk|risk of decline)\b",
+    r"\b(?:downside|bearish|loss(?:es)?|volatility|price risk|risk of decline)\b.{0,80}\b(?:heighten(?:s|ed)?|elevat(?:e|es|ed)|amplif(?:y|ies|ied)|increas(?:e|es|ed)|greater|higher|more)\b.{0,130}\b(?:missing|unavailable|absent|lack(?:ing)?|insufficient|unverified|incomplete|unknown|uncertain|limited)\b",
+    r"\b(?:missing|unavailable|absent|lack(?:ing)?|insufficient|unverified|incomplete)\b.{0,130}\b(?:likely|expect(?:ed)?|will|should|must)\b.{0,45}\b(?:fall|decline|drop|underperform|lose value|rally|rise)\b",
+)
+
+
+def _integrity_audit(content: dict, skip: set[str] | None = None) -> list[str]:
+    """Return section names needing replacement; never echo generated prose."""
+    failures = []
+    for field in _FIELDS:
+        if field in (skip or set()):
+            continue
+        item = content.get(field)
+        if not isinstance(item, dict) or not isinstance(item.get('text'), str):
+            failures.append(field)
+            continue
+        statement = item['text']
+        if any(re.search(pattern, statement, re.I | re.S) for pattern in _INTEGRITY_PATTERNS):
+            failures.append(field)
+    return failures
+
+
 class EvidenceValidationError(ValueError):
     """Safe diagnostic codes only: never include generated text or evidence."""
 
@@ -134,7 +164,7 @@ def _parse_and_validate(output: str, evidence: dict) -> dict:
 
 def _fallback(report: dict, status: str) -> dict:
     return {
-        'version': '1.3.4', 'status': status, 'ai_model_used': False,
+        'version': '1.3.6', 'status': status, 'ai_model_used': False,
         'symbol': report.get('symbol'), 'baseline_analyst_report': report,
         'recommendation_eligible': False, 'investment_action': 'NO_BUY_HOLD_SELL_RECOMMENDATION',
         'read_only': True, 'trading_enabled': False, 'autopilot_enabled': False,
@@ -289,6 +319,17 @@ def _validate_with_targeted_repair(output: str, evidence: dict) -> tuple[dict | 
     for _ in range(len(_FIELDS) + 1):
         try:
             validated = _validate_response(repaired, evidence)
+            flagged = _integrity_audit(validated, set(replacements))
+            if flagged:
+                field = flagged[0]
+                if field in replacements:
+                    return None, 'REJECTED:INTEGRITY_REPAIR_FAILED:' + field
+                try:
+                    repaired[field] = _safe_section(field, evidence)
+                except EvidenceValidationError as repair_error:
+                    return None, 'REJECTED:' + str(repair_error)
+                replacements.append(field)
+                continue  # Revalidate the entire report, including replacement.
             if not replacements:
                 return validated, 'OK'
             if len(replacements) == len(_FIELDS):
@@ -427,10 +468,11 @@ async def generate_ai_report(report: dict) -> dict:
         status = 'AI_NOT_CONFIGURED' if not (gemini_key or groq_key) else 'AI_UNAVAILABLE_OR_OUTPUT_REJECTED'
         return {**_fallback(report, status), 'provider_attempts': attempts}
     return {
-        'version': '1.3.4', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
+        'version': '1.3.6', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
         'provider': provider, 'model': model, 'symbol': report.get('symbol'),
         'sections': sections, 'provider_attempts': attempts,
         'citation_note': 'Evidence paths refer to the deterministic analyst report; claims remain unverified.',
+        'integrity_audit': {'status': 'RULE_BASED_CHECK_PASSED', 'limitations': 'Pattern checks cannot establish factual accuracy or independently verify claims.'},
         'baseline_analyst_report': report,
         'investment_action': 'NO_BUY_HOLD_SELL_RECOMMENDATION',
         'recommendation_eligible': False, 'read_only': True,
