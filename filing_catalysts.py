@@ -1,9 +1,15 @@
-"""EDGE Apex v0.9.21: SEC exhibit discovery, provenance, and coverage checks.
+"""EDGE Apex v1.2.1 — SEC filing retrieval cache; read-only.
 
-Drop-in replacement for filing_catalysts.py. Read-only, no AI claims or trades.
+Drop-in filing_catalysts.py replacement. Caches only successful bounded SEC archive
+responses; never caches errors, partial downloads, or oversized documents.
+Cache is per-process, expires after 15 minutes, and is not an authenticity check.
 """
+import asyncio
 import datetime as dt
+import json
 import re
+import time
+from collections import OrderedDict
 from html.parser import HTMLParser
 from urllib.parse import urlparse
 
@@ -14,6 +20,24 @@ UTC = dt.timezone.utc
 ITEMS = {"1.01": "MATERIAL_AGREEMENT", "2.02": "RESULTS_OF_OPERATIONS",
          "5.02": "DIRECTORS_OR_OFFICERS", "8.01": "OTHER_EVENTS"}
 MAX_BYTES = 900_000
+CACHE_TTL_SECONDS = 900
+CACHE_MAX_ENTRIES = 64
+_CACHE = OrderedDict()
+_INFLIGHT = {}
+_CACHE_LOCK = None
+_CACHE_LOOP = None
+
+
+def _cache_state():
+    """Bind synchronization primitives to the active event loop (safe in test runners)."""
+    global _CACHE_LOCK, _CACHE_LOOP
+    loop = asyncio.get_running_loop()
+    if _CACHE_LOOP is not loop:
+        _CACHE.clear()
+        _INFLIGHT.clear()
+        _CACHE_LOCK = asyncio.Lock()
+        _CACHE_LOOP = loop
+    return _CACHE_LOCK
 
 
 class TextParser(HTMLParser):
@@ -39,7 +63,6 @@ class TextParser(HTMLParser):
 
 
 class IndexTableParser(HTMLParser):
-    """Read SEC index HTML rows: Seq / Description / Document / Type / Size."""
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.rows, self.row, self.cell, self.in_cell, self.in_row = [], [], [], False, False
@@ -72,12 +95,15 @@ def _url(cik, accession, name):
     return f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/{name}"
 
 
-async def _fetch_bytes(client, url, headers, max_bytes=MAX_BYTES):
-    # URLs are built internally from validated SEC accession + filename.
+async def _download_bytes(client, url, headers, max_bytes):
     try:
         async with client.stream("GET", url, headers=headers, follow_redirects=False) as response:
             if response.status_code != 200:
                 return None, f"HTTP_{response.status_code}"
+            # Check declared size, but still enforce limit on actual decoded bytes.
+            length = response.headers.get("content-length")
+            if length and length.isdigit() and int(length) > max_bytes:
+                return None, "TOO_LARGE"
             data = bytearray()
             async for part in response.aiter_bytes():
                 data.extend(part)
@@ -86,6 +112,52 @@ async def _fetch_bytes(client, url, headers, max_bytes=MAX_BYTES):
             return bytes(data), "RETRIEVED"
     except (httpx.RequestError, ValueError):
         return None, "FETCH_ERROR"
+
+
+async def _fetch_bytes(client, url, headers, max_bytes=MAX_BYTES):
+    """Coalesce concurrent downloads and cache successful SEC archive documents.
+
+    Cache key includes max_bytes, preventing a permissive cached response from
+    bypassing a smaller caller limit. Only validated SEC archive URLs are cached.
+    """
+    parsed = urlparse(url)
+    allowed = (parsed.scheme == "https" and parsed.hostname == "www.sec.gov"
+               and parsed.port is None and not parsed.query and not parsed.fragment
+               and re.fullmatch(r"/Archives/edgar/data/\d+/\d+/[A-Za-z0-9_.-]+", parsed.path)
+               and ".." not in parsed.path)
+    if not allowed:
+        return None, "INVALID_SEC_URL"
+    key = (url, max_bytes)
+    lock = _cache_state()
+    async with lock:
+        now = time.monotonic()
+        item = _CACHE.get(key)
+        if item and item[0] > now:
+            _CACHE.move_to_end(key)
+            return item[1], "RETRIEVED"
+        if item:
+            _CACHE.pop(key, None)
+        task = _INFLIGHT.get(key)
+        if task is None:
+            task = asyncio.create_task(_download_bytes(client, url, headers, max_bytes))
+            _INFLIGHT[key] = task
+    try:
+        data, status = await asyncio.shield(task)
+    finally:
+        # Only the owner of the active task may clear it. Cancellation of one
+        # waiter must not cancel a shared request or break other waiters.
+        if task.done():
+            async with lock:
+                if _INFLIGHT.get(key) is task:
+                    _INFLIGHT.pop(key, None)
+                    if not task.cancelled() and task.exception() is None:
+                        result_data, result_status = task.result()
+                        if result_status == "RETRIEVED" and result_data is not None:
+                            _CACHE[key] = (time.monotonic() + CACHE_TTL_SECONDS, result_data)
+                            _CACHE.move_to_end(key)
+                            while len(_CACHE) > CACHE_MAX_ENTRIES:
+                                _CACHE.popitem(last=False)
+    return data, status
 
 
 async def _fetch_text(client, url, headers):
@@ -127,7 +199,6 @@ def _sections(text, reported_items):
 
 
 def _valid_document_name(name):
-    """SEC directory filenames must be actual safe document names, never sequence IDs."""
     return (isinstance(name, str) and
             re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", name) is not None and
             ".." not in name and "." in name and
@@ -139,9 +210,6 @@ def _index_types(html):
     parser.feed(html)
     found = {}
     for cells in parser.rows:
-        # Classic SEC table: Seq, Description, Document, Type, Size.
-        # Some indexes omit columns; locate the Type cell and validate the
-        # preceding Document cell rather than assuming a fixed column count.
         for j, cell in enumerate(cells):
             kind = cell.strip().upper()
             if kind not in ("EX-99.1", "EX-99.2") or j < 1:
@@ -166,7 +234,6 @@ def _exhibit_candidates(listing, typed):
         if match and name not in candidates:
             candidates[name] = {"name": name, "document_type": f"EX-99.{match.group(1)}",
                                 "discovery_method": "FILENAME_HEURISTIC_UNVERIFIED_TYPE"}
-    # Deduplicate by document type: prefer the verified SEC document type.
     ordered = sorted(candidates.values(), key=lambda x: (
         x["discovery_method"] != "SEC_INDEX_DOCUMENT_TYPE", x["name"]))
     chosen = {}
@@ -176,7 +243,6 @@ def _exhibit_candidates(listing, typed):
 
 
 def _referenced_exhibit_types(text):
-    """Detect explicit exhibit references; this does not prove an attachment exists."""
     if not text:
         return []
     return [f"EX-99.{n}" for n in ("1", "2") if re.search(
@@ -230,14 +296,12 @@ async def extract_filing_catalysts(submissions, cik, max_filings=3):
             index_data, index_status = await _fetch_bytes(client, index_url, headers, max_bytes=400_000)
             if index_data:
                 try:
-                    import json
                     listing = ((json.loads(index_data).get("directory") or {}).get("item") or [])
                     if not isinstance(listing, list):
                         listing = []
                 except (ValueError, TypeError, AttributeError):
                     index_status = "INVALID_INDEX_JSON"
             typed = {}
-            # SEC index filename is {accession}-index.htm; index.html also occurs.
             index_html_url = base + "/" + accession + "-index.htm"
             index_html, html_status = await _fetch_bytes(client, index_html_url, headers, max_bytes=450_000)
             if index_html:
