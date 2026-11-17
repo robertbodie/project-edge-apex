@@ -379,3 +379,113 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
     )
     narrative["version"] = "0.9.26"
     return narrative
+
+# --- EDGE Apex v1.0.0: deterministic analyst prototype ---
+# This route reuses the v0.9.26 pipeline; no duplicate valuation or SEC fetch.
+# It is intentionally NOT an LLM-generated investment recommendation.
+
+def _analyst_dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _analyst_num(value):
+    import math
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+
+
+def _analyst_observation(title, text, paths, limitation):
+    return {"title": title, "observation": text, "evidence_paths": paths,
+            "limitation": limitation, "source_status": "ISSUER_OR_PROVIDER_REPORTED_NOT_INDEPENDENTLY_VERIFIED"}
+
+
+def build_analyst_report(snapshot):
+    """Pure, testable report composer from one already-fetched narrative response."""
+    snapshot = _analyst_dict(snapshot)
+    evidence = _analyst_dict(snapshot.get("evidence"))
+    ttm = _analyst_dict(evidence.get("ttm_financial_evidence"))
+    cash = _analyst_dict(evidence.get("ttm_cash_flow_evidence"))
+    multiples = _analyst_dict(evidence.get("indicative_valuation"))
+    market = _analyst_dict(evidence.get("market_evidence"))
+    tech = _analyst_dict(evidence.get("technical_confirmation"))
+    unified = _analyst_dict(snapshot.get("unified_research_evidence"))
+    reconciliation = _analyst_dict(snapshot.get("quarterly_reconciliation"))
+    cross = _analyst_dict(snapshot.get("cross_source_verification"))
+    quality = _analyst_dict(evidence.get("evidence_quality_gate"))
+    rev = _analyst_num(_analyst_dict(ttm.get("revenue")).get("value"))
+    net = _analyst_num(_analyst_dict(ttm.get("net_income")).get("value"))
+    fcf = _analyst_num(cash.get("free_cash_flow_usd"))
+    margin = round(net / rev * 100, 2) if rev is not None and rev > 0 and net is not None else None
+    bull, bear, valuation, technical = [], [], [], []
+    if margin is not None:
+        (bull if margin > 0 else bear).append(_analyst_observation(
+            "TTM profitability", f"Calculated trailing net margin: {margin:.2f}%.",
+            ["evidence.ttm_financial_evidence.revenue.value", "evidence.ttm_financial_evidence.net_income.value"],
+            "Issuer XBRL-derived figures; no independent audit or restatement review performed."))
+    if fcf is not None:
+        (bull if fcf > 0 else bear).append(_analyst_observation(
+            "Cash generation", f"Calculated trailing free cash flow: ${fcf/1e9:,.2f} billion.",
+            ["evidence.ttm_cash_flow_evidence.free_cash_flow_usd"],
+            "Free cash flow depends on the selected capital-expenditure definition."))
+    for key, name, suffix in (("ttm_price_to_earnings", "TTM P/E", "x"),
+                              ("ttm_price_to_sales", "TTM P/S", "x"),
+                              ("ttm_fcf_yield_percent", "TTM free-cash-flow yield", "%")):
+        value = _analyst_num(multiples.get(key))
+        if value is not None:
+            valuation.append(_analyst_observation(name, f"Indicative {name}: {value:.2f}{suffix}.",
+                ["evidence.indicative_valuation." + key],
+                "Based on historical IEX reference pricing and issuer-derived inputs; not a fair-value estimate."))
+    state = tech.get("confirmation_state")
+    if isinstance(state, str) and state:
+        technical.append(_analyst_observation("Price-action confirmation", f"Daily technical state: {state}.",
+            ["evidence.technical_confirmation.confirmation_state", "evidence.technical_confirmation.criteria"],
+            "Rule-based condition only; not a forecast, win probability or trade entry instruction."))
+    gaps = [x for x in unified.get("missing_evidence", []) if isinstance(x, str)] if isinstance(unified.get("missing_evidence"), list) else []
+    if not gaps:
+        gaps = [x for x in snapshot.get("missing_evidence", []) if isinstance(x, str)] if isinstance(snapshot.get("missing_evidence"), list) else []
+    for required in ("independent_corporate_event_corroboration_missing", "fair_value_model_missing"):
+        if required not in gaps:
+            gaps.append(required)
+    reconciliation_status = reconciliation.get("overall_status") or reconciliation.get("status") or "UNAVAILABLE"
+    return {
+        "version": "1.0.0", "report_type": "DETERMINISTIC_EVIDENCE_GROUNDED_ANALYST_PROTOTYPE",
+        "symbol": snapshot.get("symbol"),
+        "headline": "Research evidence assembled; independent verification and fair-value analysis remain incomplete.",
+        "executive_assessment": {
+            "research_stance": "INSUFFICIENT_VERIFIED_EVIDENCE",
+            "investment_action": "NO_BUY_HOLD_SELL_RECOMMENDATION",
+            "decision": "WAIT_FOR_RESEARCH",
+            "reason": "Indicative financial and technical observations are available, but price, event and valuation evidence is not independently complete."},
+        "financial_health": {"ttm_revenue_usd": rev, "ttm_net_income_usd": net,
+                             "ttm_net_margin_percent": margin, "ttm_free_cash_flow_usd": fcf,
+                             "observations": [x for x in bull + bear if x["title"] in ("TTM profitability", "Cash generation")]},
+        "bull_case": bull, "bear_case": bear,
+        "valuation_context": {"observations": valuation, "fair_value_usd": None, "margin_of_safety_percent": None},
+        "technical_context": {"observations": technical, "confirmation_state": state or "UNAVAILABLE",
+                              "entry_price": None, "stop_loss": None},
+        "corporate_catalysts": {"status": "UNVERIFIED_FOR_INVESTMENT_DECISIONS",
+            "filings_inspected": unified.get("filings_inspected"),
+            "external_sources_checked": cross.get("external_sources_checked", 0),
+            "independent_corroboration_performed": bool(cross.get("independent_corroboration_performed")),
+            "note": "Issuer filing excerpts are not independently corroborated news; no material-event conclusions inferred."},
+        "financial_reconciliation": {"status": reconciliation_status,
+            "note": "Issuer exhibit versus issuer XBRL consistency is not independent financial verification."},
+        "evidence_quality": {"status": quality.get("status") or "UNAVAILABLE",
+            "missing_evidence": list(dict.fromkeys(gaps)),
+            "unified_evidence_status": unified.get("status"),
+            "market_reference_timestamp": market.get("timestamp"),
+            "data_is_atomic": False},
+        "source_paths": {"unified_manifest": "unified_research_evidence",
+                         "original_research": "/api/research/narrative?symbol=" + str(snapshot.get("symbol") or ""),
+                         "sec_filing_events": "filing_events.events",
+                         "sec_exhibit_evidence": "filing_catalyst_evidence.events"},
+        "ai_model_used": False, "investment_score": None,
+        "recommendation_eligible": False, "read_only": True,
+        "trading_enabled": False, "autopilot_enabled": False,
+        "disclaimer": "Research prototype, not financial advice. No automated trading or portfolio actions."}
+
+
+@router.get("/analyst", tags=["edge-ai-analyst"])
+async def edge_analyst(symbol: str = Query(..., min_length=1, max_length=15)):
+    """First Stage 2 endpoint. Reuses one existing narrative request internally."""
+    snapshot = await research_narrative(symbol=symbol)
+    return build_analyst_report(snapshot)
