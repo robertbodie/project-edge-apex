@@ -1,4 +1,4 @@
-"""EDGE Apex v0.9.20: SEC 8-K exhibit discovery with index document types.
+"""EDGE Apex v0.9.21: SEC exhibit discovery, provenance, and coverage checks.
 
 Drop-in replacement for filing_catalysts.py. Read-only, no AI claims or trades.
 """
@@ -126,39 +126,61 @@ def _sections(text, reported_items):
     return list(selected.values())[:4]
 
 
+def _valid_document_name(name):
+    """SEC directory filenames must be actual safe document names, never sequence IDs."""
+    return (isinstance(name, str) and
+            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", name) is not None and
+            ".." not in name and "." in name and
+            name.lower().endswith((".htm", ".html", ".txt", ".pdf")))
+
+
 def _index_types(html):
     parser = IndexTableParser()
     parser.feed(html)
     found = {}
     for cells in parser.rows:
-        # SEC's classic index columns: Seq, Description, Document, Type, Size.
-        if len(cells) < 4:
-            continue
+        # Classic SEC table: Seq, Description, Document, Type, Size.
+        # Some indexes omit columns; locate the Type cell and validate the
+        # preceding Document cell rather than assuming a fixed column count.
         for j, cell in enumerate(cells):
-            if re.fullmatch(r"EX-99(?:\.\d+)?", cell, flags=re.I):
-                # Document is immediately before Type in classic SEC index.
-                if j >= 1:
-                    name = cells[j - 1].strip()
-                    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", name) and ".." not in name:
-                        found[name] = cell.upper()
+            kind = cell.strip().upper()
+            if kind not in ("EX-99.1", "EX-99.2") or j < 1:
+                continue
+            name = cells[j - 1].strip()
+            if _valid_document_name(name):
+                found[name] = kind
     return found
 
 
 def _exhibit_candidates(listing, typed):
     candidates = {}
     for name, kind in typed.items():
-        if kind in ("EX-99.1", "EX-99.2"):
-            candidates[name] = {"name": name, "document_type": kind, "discovery_method": "SEC_INDEX_DOCUMENT_TYPE"}
+        if kind in ("EX-99.1", "EX-99.2") and _valid_document_name(name):
+            candidates[name] = {"name": name, "document_type": kind,
+                                "discovery_method": "SEC_INDEX_DOCUMENT_TYPE"}
     for entry in listing:
         name = entry.get("name") if isinstance(entry, dict) else None
-        if not isinstance(name, str):
+        if not _valid_document_name(name):
             continue
-        # Filename-only discovery is an explicitly labeled fallback.
-        match = re.search(r"(?i)(?:ex(?:hibit)?[-_ ]?99[._-]?([12]))", name)
+        match = re.search(r"(?i)ex(?:hibit)?[-_ ]?99[._-]?([12])(?:[^0-9]|$)", name)
         if match and name not in candidates:
             candidates[name] = {"name": name, "document_type": f"EX-99.{match.group(1)}",
                                 "discovery_method": "FILENAME_HEURISTIC_UNVERIFIED_TYPE"}
-    return sorted(candidates.values(), key=lambda x: (x["document_type"], x["name"]))[:2]
+    # Deduplicate by document type: prefer the verified SEC document type.
+    ordered = sorted(candidates.values(), key=lambda x: (
+        x["discovery_method"] != "SEC_INDEX_DOCUMENT_TYPE", x["name"]))
+    chosen = {}
+    for candidate in ordered:
+        chosen.setdefault(candidate["document_type"], candidate)
+    return [chosen[k] for k in ("EX-99.1", "EX-99.2") if k in chosen]
+
+
+def _referenced_exhibit_types(text):
+    """Detect explicit exhibit references; this does not prove an attachment exists."""
+    if not text:
+        return []
+    return [f"EX-99.{n}" for n in ("1", "2") if re.search(
+        rf"(?i)\b(?:exhibit|ex\.)\s*99\s*[.\-]\s*{n}\b", text)]
 
 
 async def extract_filing_catalysts(submissions, cik, max_filings=3):
@@ -198,6 +220,10 @@ async def extract_filing_catalysts(submissions, cik, max_filings=3):
             event["primary_status"] = status
             if filing_text:
                 event["item_sections"] = _sections(filing_text, reported)
+            event["referenced_exhibit_types"] = _referenced_exhibit_types(filing_text)
+            event["primary_provenance"] = {"source": "SEC_EDGAR_ARCHIVE",
+                "url": url, "accession": accession, "retrieval_status": status,
+                "content_verified_against_filing": False}
             base = url.rsplit("/", 1)[0]
             index_url = base + "/index.json"
             listing = []
@@ -237,16 +263,33 @@ async def extract_filing_catalysts(submissions, cik, max_filings=3):
                 else:
                     ex_text, ex_status = await _fetch_text(client, exhibit_url, headers)
                 event["exhibits"].append({**candidate, "source_url": exhibit_url,
+                    "provenance": {"source": "SEC_EDGAR_ARCHIVE", "accession": accession,
+                        "document_type_verified_by_index": candidate["discovery_method"] == "SEC_INDEX_DOCUMENT_TYPE",
+                        "content_verified_against_filing": False},
                     "status": ex_status,
                     "source_excerpt": re.sub(r"\s+", " ", ex_text[:1200]).strip() if ex_text else None,
                     "excerpt_truncated": bool(ex_text and len(ex_text) > 1200),
                     "summary_status": "SOURCE_EXCERPT_ONLY_NOT_INTERPRETED"})
+            found_types = {x["document_type"] for x in event["exhibits"]}
+            readable_types = {x["document_type"] for x in event["exhibits"] if x["status"] == "READABLE"}
+            event["exhibit_coverage"] = {
+                "referenced": event["referenced_exhibit_types"],
+                "discovered": sorted(found_types),
+                "readable": sorted(readable_types),
+                "referenced_but_not_discovered": sorted(set(event["referenced_exhibit_types"]) - found_types),
+                "discovered_but_unreadable": sorted(found_types - readable_types),
+                "status": ("INCOMPLETE" if (set(event["referenced_exhibit_types"]) - readable_types)
+                           else "NO_EXHIBITS_REFERENCED" if not event["referenced_exhibit_types"]
+                           else "REFERENCED_EXHIBITS_READABLE"),
+                "exhaustive_filing_coverage_verified": False,
+            }
             events.append(event)
-    return {"version": "0.9.20", "status": "AVAILABLE" if events else "NO_ELIGIBLE_FILINGS",
+    return {"version": "0.9.21", "status": "AVAILABLE" if events else "NO_ELIGIBLE_FILINGS",
             "events": events, "limitations": [
                 "SEC document index types identify exhibit classifications, not their factual accuracy or market impact.",
                 "Index access can fail; filename heuristics are marked unverified.",
-                "Only up to two EX-99.1/EX-99.2 exhibits per filing are inspected.",
+                "Only up to one document per EX-99.1/EX-99.2 type per filing is inspected; other exhibits may exist.",
+                "Referenced-but-missing exhibits are reported explicitly; no-exhibit-reference is not proof of completeness.",
                 "PDFs and non-HTML attachments are not parsed; excerpts may omit tables or context.",
                 "Filing sections and exhibits are source excerpts, not verified investment interpretations.",
             ]}
