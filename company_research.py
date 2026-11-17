@@ -238,3 +238,31 @@ async def company_research(symbol: str = Query(..., min_length=1, max_length=15)
         "trading_enabled": False, "autopilot_enabled": False,
         "note": "SEC-reported facts are not independently validated. Quarter and annual figures are separate. No live valuation, news, or investment recommendation."
     }
+
+# EDGE Apex v0.9.4 — Read-only fundamentals analysis endpoint.
+# Reuses the existing SEC research and registered router.
+
+from investment_scoring import evaluate_fundamentals
+
+
+@router.get("/fundamentals")
+async def fundamentals_analysis(
+    symbol: str = Query(..., min_length=1, max_length=15)
+):
+    research = await company_research(symbol)
+    analysis = evaluate_fundamentals(research)
+
+    return {
+        "version": "0.9.4",
+        "symbol": research["symbol"],
+        "company": research["company"],
+        "source": research["source"],
+        "retrieved_at_utc": research["retrieved_at_utc"],
+        "financial_periods": research["financial_periods"],
+        "data_quality": research["data_quality"],
+        "fundamentals_analysis": analysis,
+        "read_only": True,
+        "trading_enabled": False,
+        "autopilot_enabled": False,
+        "decision": "WAIT_FOR_RESEARCH",
+    }
