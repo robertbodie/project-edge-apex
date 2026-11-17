@@ -134,7 +134,7 @@ def _parse_and_validate(output: str, evidence: dict) -> dict:
 
 def _fallback(report: dict, status: str) -> dict:
     return {
-        'version': '1.2.7', 'status': status, 'ai_model_used': False,
+        'version': '1.3.4', 'status': status, 'ai_model_used': False,
         'symbol': report.get('symbol'), 'baseline_analyst_report': report,
         'recommendation_eligible': False, 'investment_action': 'NO_BUY_HOLD_SELL_RECOMMENDATION',
         'read_only': True, 'trading_enabled': False, 'autopilot_enabled': False,
@@ -155,11 +155,15 @@ async def _gemini_request(key: str, model: str, payload: dict, evidence: dict) -
         output = ''.join(part.get('text', '') for part in parts if isinstance(part, dict))
         if not output:
             return None, 'EMPTY_OUTPUT'
-        return _parse_and_validate(output, evidence), 'OK'
+        return _validate_with_targeted_repair(output, evidence)
     except EvidenceValidationError as exc:
         return None, 'REJECTED:' + str(exc)
-    except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
-        return None, 'REQUEST_OR_RESPONSE_ERROR'
+    except httpx.TimeoutException:
+        return None, 'TIMEOUT'
+    except httpx.HTTPError:
+        return None, 'NETWORK_ERROR'
+    except (ValueError, TypeError, KeyError, IndexError):
+        return None, 'MALFORMED_RESPONSE'
 
 
 def _safe_bull_thesis(evidence: dict) -> dict:
@@ -219,50 +223,112 @@ def _safe_assessment_requirements(evidence: dict) -> dict:
     raise EvidenceValidationError('what_would_change_the_assessment:NO_SAFE_EVIDENCE')
 
 
+def _usable_paths(evidence: dict) -> set[str]:
+    available = set()
+    for path in _ALLOWED_PATHS:
+        root, key = path.split('.', 1)
+        node = evidence.get(root)
+        value = node.get(key) if isinstance(node, dict) else None
+        if value is not None and value != '' and value != []:
+            available.add(path)
+    return available
+
+
+def _safe_section(field: str, evidence: dict) -> dict:
+    """Replace invalid model prose with a fixed, non-directional research limitation.
+
+    No generated text or unsupported numbers are reused in a replacement.
+    """
+    if field == 'bull_thesis':
+        return _safe_bull_thesis(evidence)
+    if field == 'what_would_change_the_assessment':
+        return _safe_assessment_requirements(evidence)
+    templates = {
+        'executive_summary': (
+            'The supplied research does not establish a verified directional investment '
+            'assessment. Additional corroboration is required before drawing conclusions.',
+            ('executive_assessment.decision', 'evidence_quality.missing_evidence')),
+        'bear_thesis': (
+            'A conditional bearish scenario cannot be established from the available '
+            'evidence. Unresolved research gaps are uncertainty, not evidence of a '
+            'negative price outcome.',
+            ('evidence_quality.missing_evidence',)),
+        'valuation_discussion': (
+            'The available valuation material is insufficient for an independently '
+            'defensible fair-value conclusion. No relative valuation judgment is made.',
+            ('evidence_quality.missing_evidence', 'valuation_context.observations')),
+        'technical_discussion': (
+            'Technical confirmation is not independently established for an investment '
+            'decision. The research remains observational and is not a trading signal.',
+            ('technical_context.confirmation_state', 'evidence_quality.missing_evidence')),
+        'catalyst_discussion': (
+            'No independently corroborated corporate catalyst is established by the '
+            'supplied research. No specific event is asserted.',
+            ('corporate_catalysts.status', 'evidence_quality.missing_evidence')),
+    }
+    if field not in templates:
+        raise EvidenceValidationError('REPORT:NO_SAFE_SECTION')
+    statement, choices = templates[field]
+    available = _usable_paths(evidence)
+    path = next((item for item in choices if item in available), None)
+    if path is None:
+        raise EvidenceValidationError(f'{field}:NO_SAFE_EVIDENCE')
+    return {'text': statement, 'evidence_paths': [path]}
+
+
 def _validate_with_targeted_repair(output: str, evidence: dict) -> tuple[dict | None, str]:
-    """Repair two narrowly defined sections; never accept unchecked remaining text."""
+    """Validate all seven sections; replace only invalid sections with safe templates."""
     try:
         parsed = json.loads(output)
     except (ValueError, TypeError):
         return None, 'REJECTED:REPORT:INVALID_JSON'
-    if not isinstance(parsed, dict):
+    if not isinstance(parsed, dict) or set(parsed) != set(_FIELDS):
         return None, 'REJECTED:REPORT:SECTION_KEYS'
     repaired = dict(parsed)
-    repairs = []
-    for _ in range(3):  # at most two distinct replacements and one final check
+    replacements = []
+    for _ in range(len(_FIELDS) + 1):
         try:
             validated = _validate_response(repaired, evidence)
-            if not repairs:
+            if not replacements:
                 return validated, 'OK'
-            return validated, 'OK_WITH_SAFE_' + '_AND_'.join(repairs) + '_REPLACEMENT'
+            if len(replacements) == len(_FIELDS):
+                return None, 'REJECTED:ALL_SECTIONS_REQUIRED_REPLACEMENT'
+            return validated, 'OK_WITH_SAFE_SECTION_REPLACEMENTS:' + ','.join(replacements)
         except EvidenceValidationError as exc:
             code = str(exc)
-            if code in ('bull_thesis:UNSUPPORTED_RULE_03',
-                           'bull_thesis:EMPTY_EVIDENCE_PATH') and 'BULL' not in repairs:
-                try:
-                    repaired['bull_thesis'] = _safe_bull_thesis(evidence)
-                except EvidenceValidationError as repair_error:
-                    return None, 'REJECTED:' + str(repair_error)
-                repairs.append('BULL')
-            elif (code == 'what_would_change_the_assessment:UNSUPPORTED_RULE_10'
-                  and 'ASSESSMENT' not in repairs):
-                try:
-                    repaired['what_would_change_the_assessment'] = _safe_assessment_requirements(evidence)
-                except EvidenceValidationError as repair_error:
-                    return None, 'REJECTED:' + str(repair_error)
-                repairs.append('ASSESSMENT')
-            else:
-                return None, ('REJECTED_AFTER_SAFE_REPAIR:' if repairs else 'REJECTED:') + code
+            field = code.split(':', 1)[0]
+            if field not in _FIELDS or field in replacements:
+                return None, 'REJECTED:' + code
+            try:
+                repaired[field] = _safe_section(field, evidence)
+                # Independently validate the replacement before retrying whole report.
+                # Check replacement in isolation against all relevant constraints.
+                section = repaired[field]
+                if not isinstance(section, dict) or set(section) != {'text', 'evidence_paths'}:
+                    raise EvidenceValidationError(f'{field}:REPLACEMENT_SHAPE')
+                if not 15 <= len(section['text']) <= 1400:
+                    raise EvidenceValidationError(f'{field}:REPLACEMENT_LENGTH')
+                if not set(section['evidence_paths']).intersection(_SECTION_PATHS[field]):
+                    raise EvidenceValidationError(f'{field}:REPLACEMENT_TOPIC')
+                if any(path not in _usable_paths(evidence) for path in section['evidence_paths']):
+                    raise EvidenceValidationError(f'{field}:REPLACEMENT_EMPTY_PATH')
+                if any(re.search(pattern, section['text'], re.I) for pattern in _UNSUPPORTED):
+                    raise EvidenceValidationError(f'{field}:REPLACEMENT_UNSUPPORTED')
+            except EvidenceValidationError as repair_error:
+                return None, 'REJECTED:' + str(repair_error)
+            replacements.append(field)
     return None, 'REJECTED:REPAIR_LIMIT'
 
 
 async def _groq_request(key: str, model: str, evidence: dict) -> tuple[dict | None, str]:
     if not re.fullmatch(r'[a-zA-Z0-9._/-]{2,100}', model):
         return None, 'INVALID_MODEL_CONFIGURATION'
+    available = sorted(_usable_paths(evidence))
     instruction = (_SYSTEM + '\nThe response MUST be a JSON object with exactly these keys: '
                    + ', '.join(_FIELDS) + '. Each key maps to an object containing '
                    'text (15-1400 characters) and evidence_paths (array of allowed paths). '
-                   'Use only nonempty evidence paths and topic-relevant citations. '
+                   'Use only the paths listed as AVAILABLE, never null or empty paths. '
+                   'Each section must cite at least one available topic-relevant path. '
                    'The bull thesis must NOT compare the company to peers, the market, '
                    'industry, sector, or benchmarks. Instead describe a conditional '
                    'scenario supported by the supplied TTM financial figures, without '
@@ -270,7 +336,7 @@ async def _groq_request(key: str, model: str, evidence: dict) -> tuple[dict | No
                    'needed verification in general terms without stating any analyst consensus, '
                    'price target, or fair value estimate as fact. The bear thesis must '
                    'describe uncertainty, not invent a negative forecast.')
-    evidence_message = ('Allowed evidence paths: ' + ', '.join(sorted(_ALLOWED_PATHS))
+    evidence_message = ('AVAILABLE nonempty evidence paths: ' + ', '.join(available)
                         + '\nEvidence JSON: ' + json.dumps(evidence, ensure_ascii=True, allow_nan=False))
     request = {
         'model': model,
@@ -295,8 +361,12 @@ async def _groq_request(key: str, model: str, evidence: dict) -> tuple[dict | No
         if not isinstance(output, str) or not output:
             return None, 'EMPTY_OUTPUT'
         return _validate_with_targeted_repair(output, evidence)
-    except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
-        return None, 'REQUEST_OR_RESPONSE_ERROR'
+    except httpx.TimeoutException:
+        return None, 'TIMEOUT'
+    except httpx.HTTPError:
+        return None, 'NETWORK_ERROR'
+    except (ValueError, TypeError, KeyError, IndexError):
+        return None, 'MALFORMED_RESPONSE'
 
 
 async def generate_ai_report(report: dict) -> dict:
@@ -342,8 +412,8 @@ async def generate_ai_report(report: dict) -> dict:
             payload = {
                 'systemInstruction': {'parts': [{'text': _SYSTEM}]},
                 'contents': [{'role': 'user', 'parts': [{'text':
-                    'Write the seven-section analyst report. Allowed paths: '
-                    + ', '.join(sorted(_ALLOWED_PATHS))
+                    'Write the seven-section analyst report. AVAILABLE nonempty paths only: '
+                    + ', '.join(sorted(_usable_paths(evidence)))
                     + '\nEvidence: ' + json.dumps(evidence, ensure_ascii=True, allow_nan=False)}]}],
                 'generationConfig': {'temperature': 0, 'responseMimeType': 'application/json',
                                      'responseSchema': schema, 'maxOutputTokens': 3000},
@@ -357,7 +427,7 @@ async def generate_ai_report(report: dict) -> dict:
         status = 'AI_NOT_CONFIGURED' if not (gemini_key or groq_key) else 'AI_UNAVAILABLE_OR_OUTPUT_REJECTED'
         return {**_fallback(report, status), 'provider_attempts': attempts}
     return {
-        'version': '1.2.7', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
+        'version': '1.3.4', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
         'provider': provider, 'model': model, 'symbol': report.get('symbol'),
         'sections': sections, 'provider_attempts': attempts,
         'citation_note': 'Evidence paths refer to the deterministic analyst report; claims remain unverified.',
