@@ -596,3 +596,5 @@ async def edge_gemini_models():
         return result
     except (httpx.HTTPError, ValueError, TypeError):
         return {**result, 'status': 'MODEL_DISCOVERY_FAILED'}
+
+
