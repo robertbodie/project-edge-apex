@@ -1,122 +1,130 @@
-"""EDGE Apex v0.9.16 — source-linked, deterministic research narratives.
+"""EDGE Apex v0.9.17 — one valuation snapshot, technical evidence, SEC filing events.
 
-No generative model, news retrieval, forecasts, orders, or investment advice.
-Every factual narrative item includes paths into the accompanying evidence.
+Replace research_narratives.py with this file. Read-only; no orders or writes.
+SEC submissions are historical filing events, NOT upcoming earnings or news.
 """
 import datetime as dt
-import math
 import re
+
+import httpx
 from fastapi import APIRouter, HTTPException, Query
-from research_intelligence import research_intelligence
+from company_research import SEC, _get, _headers
+from market_data import bars
+from technical_analysis import analyze_bars
+from opportunity_scoring import score_opportunities
+from research_intelligence import synthesize_research
 from valuation_research import valuation_research
 
+# Preserve the existing v0.9.16 pure narrative composer without a second
+# valuation request. This import is resolved below in this replacement file.
 router = APIRouter(prefix="/api/research", tags=["research-narratives"])
+UTC = dt.timezone.utc
 
 
-def _num(x):
-    return x if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else None
+def _finite(x):
+    import math
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
-def _claim(kind, text, paths, *, caveat=None):
-    return {"type": kind, "text": text, "evidence_paths": paths, "caveat": caveat}
+def _claim(kind, message, paths, caveat=None):
+    return {"type": kind, "text": message, "evidence_paths": paths, "caveat": caveat}
 
 
 def compose_narrative(intelligence, valuation):
-    """Pure function; accepts API responses, never invents missing evidence."""
-    symbol = str(valuation.get("symbol") or intelligence.get("symbol") or "").upper()
+    """Evidence-linked deterministic summary, without invented catalysts."""
     metrics = valuation.get("indicative_valuation") or {}
     ttm = valuation.get("ttm_financial_evidence") or {}
-    market = valuation.get("market_evidence") or {}
+    cashflow = valuation.get("ttm_cash_flow_evidence") or {}
     gate = valuation.get("evidence_quality_gate") or {}
-    technical = intelligence.get("technical_confirmation") or {}
-    observations = intelligence.get("financial_observations") or []
-    bullish, bearish, confirmation, gaps = [], [], [], []
-
-    rev = _num((ttm.get("revenue") or {}).get("value"))
-    income = _num((ttm.get("net_income") or {}).get("value"))
-    if rev is not None and rev > 0 and income is not None:
+    confirmation = intelligence.get("technical_confirmation") or {}
+    bull, bear, technical, gaps = [], [], [], []
+    rev = (ttm.get("revenue") or {}).get("value")
+    income = (ttm.get("net_income") or {}).get("value")
+    if _finite(rev) and rev > 0 and _finite(income):
         margin = 100 * income / rev
-        if margin > 0:
-            bullish.append(_claim("reported_profitability", f"TTM net income is positive; net margin is approximately {margin:.2f}%.",
-                ["ttm_financial_evidence.revenue.value", "ttm_financial_evidence.net_income.value"],
-                caveat="Accounting profitability does not establish future growth or fair value."))
-        else:
-            bearish.append(_claim("reported_profitability", f"TTM net margin is approximately {margin:.2f}%.",
-                ["ttm_financial_evidence.revenue.value", "ttm_financial_evidence.net_income.value"]))
+        section = bull if margin > 0 else bear
+        section.append(_claim("profitability", f"Calculated TTM net margin: {margin:.2f}%.",
+                              ["ttm_financial_evidence.revenue.value", "ttm_financial_evidence.net_income.value"],
+                              "SEC-derived inputs are not independently validated."))
     else:
-        gaps.append("comparable_ttm_revenue_and_net_income_missing")
-
-    fcf = _num((valuation.get("ttm_cash_flow_evidence") or {}).get("free_cash_flow_usd"))
-    if fcf is not None:
-        target = bullish if fcf > 0 else bearish
-        target.append(_claim("reported_cash_flow", f"Calculated TTM free cash flow is {'positive' if fcf > 0 else 'nonpositive'} (${fcf/1e9:,.2f}B).",
-            ["ttm_cash_flow_evidence.free_cash_flow_usd"],
-            caveat="SEC-derived YTD arithmetic and capex definition are not independently verified."))
+        gaps.append("comparable_ttm_profitability_unavailable")
+    fcf = cashflow.get("free_cash_flow_usd")
+    if _finite(fcf):
+        section = bull if fcf > 0 else bear
+        section.append(_claim("cash_flow", f"Calculated TTM free cash flow: ${fcf/1e9:,.2f}B.",
+                              ["ttm_cash_flow_evidence.free_cash_flow_usd"],
+                              "Capex concepts and restatements need independent verification."))
     else:
-        gaps.append("comparable_ttm_free_cash_flow_missing")
-
-    pe = _num(metrics.get("ttm_price_to_earnings"))
-    ps = _num(metrics.get("ttm_price_to_sales"))
-    yield_pct = _num(metrics.get("ttm_fcf_yield_percent"))
-    if pe is not None or ps is not None or yield_pct is not None:
-        parts = []
-        paths = []
-        for value, label, path, unit in (
-            (pe, "TTM P/E", "ttm_price_to_earnings", "x"),
-            (ps, "TTM P/S", "ttm_price_to_sales", "x"),
-            (yield_pct, "TTM FCF yield", "ttm_fcf_yield_percent", "%"),
-        ):
-            if value is not None:
-                parts.append(f"{label} {value:.2f}{unit}")
-                paths.append("indicative_valuation." + path)
-        bearish.append(_claim("valuation_uncertainty", "Indicative historical-price valuation: " + "; ".join(parts) + ". Fair value cannot be determined from these multiples alone.",
-            paths, caveat="Price is an IEX daily-bar close, not a consolidated live quote; multiples are not forecasts."))
+        gaps.append("comparable_ttm_free_cash_flow_unavailable")
+    parts, paths = [], []
+    for key, label, suffix in (("ttm_price_to_earnings", "P/E", "x"),
+                               ("ttm_price_to_sales", "P/S", "x"),
+                               ("ttm_fcf_yield_percent", "FCF yield", "%")):
+        val = metrics.get(key)
+        if _finite(val):
+            parts.append(f"{label} {val:.2f}{suffix}")
+            paths.append("indicative_valuation." + key)
+    if parts:
+        bear.append(_claim("valuation_uncertainty", "Indicative multiples: " + "; ".join(parts) + ".",
+                           paths, "Historical IEX close; multiples alone cannot establish fair value."))
     else:
-        gaps.append("ttm_valuation_multiples_missing")
-
-    state = technical.get("confirmation_state")
-    if state == "EARLY_PRICE_CONFIRMATION":
-        confirmation.append(_claim("technical_observation", "Daily price action meets the defined early-confirmation rule, but the reversal is not independently established.",
-            ["technical_confirmation.confirmation_state", "technical_confirmation.criteria"]))
-    elif state == "DOWNSIDE_CONTINUATION_RISK":
-        bearish.append(_claim("technical_observation", "The latest daily candle meets the defined downside-continuation risk rule.",
-            ["technical_confirmation.confirmation_state", "technical_confirmation.criteria"]))
-    elif state == "UNCONFIRMED_SETUP":
-        confirmation.append(_claim("technical_observation", "No qualifying early reversal confirmation is present under the current daily-price rules.",
-            ["technical_confirmation.confirmation_state", "technical_confirmation.criteria"]))
+        gaps.append("ttm_valuation_unavailable")
+    state = confirmation.get("confirmation_state")
+    if state:
+        technical.append(_claim("price_action", f"Rule-based daily technical state: {state}.",
+                                ["technical_confirmation.confirmation_state", "technical_confirmation.criteria"],
+                                "Not a probability of success or a trading signal."))
     else:
         gaps.append("technical_confirmation_unavailable")
-
-    blockers = gate.get("blocking_issues") or []
-    unresolved = gate.get("unresolved_verification") or []
-    for item in blockers + unresolved:
-        if isinstance(item, str) and item:
-            gaps.append(item)
-    gaps.extend(["independently_verified_news_and_catalysts_missing",
-                 "forward_earnings_and_consensus_estimates_missing",
-                 "fair_value_model_and_scenario_assumptions_missing"])
-    gaps = list(dict.fromkeys(gaps))
-
+    gaps += list(gate.get("blocking_issues") or []) + list(gate.get("unresolved_verification") or [])
+    gaps += ["independently_verified_news_and_catalysts_missing",
+             "forward_earnings_and_consensus_estimates_missing",
+             "fair_value_model_missing"]
     return {
-        "version": "0.9.16", "symbol": symbol,
+        "version": "0.9.17", "symbol": valuation.get("symbol"),
         "narrative_type": "DETERMINISTIC_EVIDENCE_SUMMARY_NOT_GENERATIVE_AI",
         "research_signal": intelligence.get("research_signal"),
-        "bull_case_observations": bullish,
-        "bear_case_and_valuation_risks": bearish,
-        "technical_confirmation_requirements": confirmation,
-        "missing_evidence": gaps,
+        "bull_case_observations": bull, "bear_case_and_valuation_risks": bear,
+        "technical_confirmation_requirements": technical,
+        "missing_evidence": list(dict.fromkeys(x for x in gaps if isinstance(x, str) and x)),
         "evidence_quality_status": gate.get("status", "MISSING"),
-        "evidence_path_root": "evidence",
-        "limitations": [
-            "Each evidence path points to the accompanying raw API evidence, not an independently checked filing.",
-            "The bull/bear grouping is descriptive, not a recommendation or probability.",
-            "No news, future catalysts, analyst estimates, or price targets were retrieved or inferred.",
-            "Source warnings and verification blockers remain applicable to all calculations.",
-        ],
-        "investment_score": None, "recommendation_eligible": False,
-        "decision": "WAIT_FOR_RESEARCH", "read_only": True,
-        "trading_enabled": False, "autopilot_enabled": False,
+        "evidence_path_root": "evidence", "investment_score": None,
+        "recommendation_eligible": False, "decision": "WAIT_FOR_RESEARCH",
+        "read_only": True, "trading_enabled": False, "autopilot_enabled": False,
     }
+
+
+def _filing_events(submissions, limit=10):
+    """Read only the SEC submissions 'recent' table; no event-date inference."""
+    recent = ((submissions.get("filings") or {}).get("recent") or {})
+    forms = recent.get("form") or []
+    dates = recent.get("filingDate") or []
+    accession = recent.get("accessionNumber") or []
+    primary = recent.get("primaryDocument") or []
+    accepted = recent.get("acceptanceDateTime") or []
+    events = []
+    today = dt.datetime.now(UTC).date()
+    for i, form in enumerate(forms):
+        if form not in ("8-K", "10-Q", "10-K", "8-K/A", "10-Q/A", "10-K/A"):
+            continue
+        if i >= len(dates) or i >= len(accession):
+            continue
+        try:
+            filed = dt.date.fromisoformat(dates[i])
+            if filed > today or (today - filed).days > 365:
+                continue
+        except (ValueError, TypeError):
+            continue
+        accn = accession[i]
+        if not isinstance(accn, str) or not re.fullmatch(r"\d{10}-\d{2}-\d{6}", accn):
+            continue
+        events.append({"type": "SEC_FILING", "form": form, "filing_date": dates[i],
+                       "accession": accn,
+                       "accepted_at": accepted[i] if i < len(accepted) else None,
+                       "description": "Filing submitted; contents and market impact not analyzed."})
+        if len(events) >= limit:
+            break
+    return events
 
 
 @router.get("/narrative")
@@ -124,19 +132,78 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
     symbol = symbol.strip().upper()
     if not re.fullmatch(r"[A-Z0-9.-]+", symbol):
         raise HTTPException(422, "Invalid ticker symbol")
-    # Reuse existing authenticated research logic, with no writes or orders.
-    # These independent calls may reflect different market snapshots; report that limitation.
-    intelligence = await research_intelligence(symbol=symbol)
+    started = dt.datetime.now(UTC)
+    # Exactly one valuation-research call per narrative request.
     valuation = await valuation_research(symbol=symbol)
+    technical, candles, tech_error = None, None, None
+    try:
+        history = await bars(symbol=symbol, timeframe="1Day", limit=100, end=None)
+        candles = history.get("bars") or []
+        if len(candles) < 51:
+            tech_error = "insufficient_daily_candles"
+            candles = None
+        else:
+            stamp = dt.datetime.fromisoformat(candles[-1]["timestamp"].replace("Z", "+00:00"))
+            if not (dt.timedelta(0) <= dt.datetime.now(UTC) - stamp <= dt.timedelta(days=7)):
+                tech_error = "stale_technical_candles"
+                candles = None
+            else:
+                indicators = analyze_bars(candles)
+                technical = {"timeframe": "1Day", "indicators": indicators,
+                             "opportunities": score_opportunities(indicators)}
+    except (HTTPException, ValueError, KeyError, TypeError) as exc:
+        tech_error = f"technical_unavailable_{exc.status_code}" if isinstance(exc, HTTPException) else "technical_calculation_unavailable"
+        candles = None
+
+    # The valuation endpoint retrieves its own price bar. Do not assert a
+    # shared market snapshot unless the two latest bar timestamps match.
+    market = valuation.get("market_evidence") or {}
+    price_stamp = market.get("timestamp")
+    technical_stamp = candles[-1].get("timestamp") if candles else None
+    same_session = bool(price_stamp and technical_stamp and price_stamp == technical_stamp)
+    if not same_session:
+        technical = None
+        candles = None
+        tech_error = "valuation_technical_price_session_mismatch_or_unavailable"
+
+    intelligence = synthesize_research(valuation, technical, tech_error, candles)
     narrative = compose_narrative(intelligence, valuation)
-    narrative["retrieved_at_utc"] = dt.datetime.now(dt.timezone.utc).isoformat()
-    narrative["limitations"].append("Intelligence and valuation were fetched separately and may not share the same price snapshot.")
-    narrative["evidence"] = {
-        "ttm_financial_evidence": valuation.get("ttm_financial_evidence"),
-        "ttm_cash_flow_evidence": valuation.get("ttm_cash_flow_evidence"),
-        "indicative_valuation": valuation.get("indicative_valuation"),
-        "market_evidence": valuation.get("market_evidence"),
-        "evidence_quality_gate": valuation.get("evidence_quality_gate"),
-        "technical_confirmation": intelligence.get("technical_confirmation"),
-    }
+
+    events, events_status = [], "UNAVAILABLE"
+    cik = str(valuation.get("cik") or "")
+    if cik.isdigit():
+        try:
+            async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+                submissions = await _get(client, f"{SEC}/submissions/CIK{int(cik):010d}.json", _headers())
+            if isinstance(submissions, dict):
+                events = _filing_events(submissions)
+                events_status = "AVAILABLE" if events else "NO_RECENT_MATCHING_FILINGS"
+        except (HTTPException, ValueError, TypeError):
+            events_status = "PROVIDER_UNAVAILABLE"
+
+    narrative.update({
+        "snapshot": {"started_at_utc": started.isoformat(),
+                     "completed_at_utc": dt.datetime.now(UTC).isoformat(),
+                     "valuation_research_calls": 1,
+                     "technical_daily_bar_session_matches_valuation": same_session,
+                     "same_atomic_provider_snapshot": False},
+        "filing_events": {"source": "SEC_EDGAR_SUBMISSIONS", "status": events_status,
+                          "events": events, "upcoming_earnings_date": None,
+                          "verified_news": [], "forward_catalysts": [],
+                          "note": "Historical filing metadata only. An 8-K is not automatically an earnings announcement."},
+        "evidence": {
+            "ttm_financial_evidence": valuation.get("ttm_financial_evidence"),
+            "ttm_cash_flow_evidence": valuation.get("ttm_cash_flow_evidence"),
+            "indicative_valuation": valuation.get("indicative_valuation"),
+            "market_evidence": valuation.get("market_evidence"),
+            "evidence_quality_gate": valuation.get("evidence_quality_gate"),
+            "technical_confirmation": intelligence.get("technical_confirmation"),
+        },
+        "limitations": [
+            "Valuation is fetched once, but its underlying SEC and Alpaca requests are not atomic.",
+            "Technical candles are fetched separately; same session does not guarantee identical price snapshots.",
+            "SEC submissions are filing events, not verified news summaries or future earnings dates.",
+            "Financial data, share-class coverage and corporate actions remain independently unverified.",
+        ],
+    })
     return narrative
