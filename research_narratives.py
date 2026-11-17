@@ -19,6 +19,7 @@ from filing_catalysts import extract_filing_catalysts
 from catalyst_interpretation import interpret_catalysts
 from catalyst_verification import verify_catalyst_evidence
 from quarterly_reconciliation import reconcile_quarterly_financials
+from cross_source_verification import cross_verify_events
 
 # Preserve the existing v0.9.16 pure narrative composer without a second
 # valuation request. This import is resolved below in this replacement file.
@@ -326,7 +327,17 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
     interpretation = interpret_catalysts(catalyst_evidence)
     verification = verify_catalyst_evidence(catalyst_evidence, interpretation, valuation)
     quarterly_reconciliation = await reconcile_quarterly_financials(cik, catalyst_evidence)
+    cross_source = cross_verify_events(catalyst_evidence, interpretation, verification, quarterly_reconciliation)
+    # Avoid stale false flags: the original provenance verifier does not perform
+    # quarterly reconciliation, while the dedicated module may have done so.
+    verification["quarterly_reconciliation_delegated"] = True
+    verification["quarterly_reconciliation_reference"] = "quarterly_reconciliation"
+    verification["financial_claims_reconciled"] = None
+    for _event in verification.get("events", []):
+        if isinstance(_event, dict):
+            _event["financial_reconciliation"] = {"status": "SEE_QUARTERLY_RECONCILIATION", "reason": "Dedicated period-matched reconciliation is authoritative for this field."}
     narrative.update({
+        "cross_source_verification": cross_source,
         "snapshot": {"started_at_utc": started.isoformat(),
                      "completed_at_utc": dt.datetime.now(UTC).isoformat(),
                      "valuation_research_calls": 1,
@@ -357,8 +368,9 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
             "SEC submissions are filing events, not verified news summaries or future earnings dates.",
             "Up to three 8-Ks and selected exhibits are inspected; excerpts are not complete filing summaries.",
             "Catalyst interpretation quotes source excerpts only; no independent corroboration or investment conclusion.",
+            "Cross-source verification is a provenance alignment gate; no external event source has been queried.",
             "Financial data, share-class coverage and corporate actions remain independently unverified.",
         ],
     })
-    narrative["version"] = "0.9.24"
+    narrative["version"] = "0.9.25"
     return narrative
