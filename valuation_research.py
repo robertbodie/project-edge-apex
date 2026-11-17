@@ -1,4 +1,4 @@
-"""EDGE Apex v0.9.12 — reliability-focused integrated, read-only indicative valuation.
+"""EDGE Apex v1.2.3 — reliability-focused integrated, read-only indicative valuation.
 
 Replace valuation_research.py with this file. Existing app.py router registration
 remains unchanged. No orders, database writes, scheduling or investment advice.
@@ -212,12 +212,37 @@ def _safe_ratio(n, d):
 
 @router.get("/valuation")
 async def valuation_research(symbol: str = Query(..., min_length=1, max_length=15)):
+    """Public endpoint: independently fetch and validate its own market evidence."""
+    return await _valuation_research(symbol)
+
+
+async def _valuation_research(symbol: str, *, market_snapshot=None):
+    """Internal shared-snapshot entry point for the narrative pipeline.
+
+    A shared snapshot is accepted only when its identity, feed, timeframe,
+    adjustment, and ordered candle timestamps match our expected contract.
+    Public valuation requests always fetch their own market evidence.
+    """
     symbol = symbol.strip().upper()
     if not re.fullmatch(r"[A-Z0-9.-]+", symbol):
         raise HTTPException(422, "Invalid ticker symbol")
 
     research = await company_research(symbol)
-    market = await bars(symbol=symbol, timeframe="1Day", limit=5, end=None)
+    market = None
+    if isinstance(market_snapshot, dict):
+        shared_bars = market_snapshot.get("bars")
+        if (market_snapshot.get("symbol") == symbol
+                and market_snapshot.get("timeframe") == "1Day"
+                and market_snapshot.get("feed") == "iex"
+                and market_snapshot.get("adjustment") == "raw"
+                and isinstance(shared_bars, list) and shared_bars
+                and all(isinstance(item, dict) and isinstance(item.get("timestamp"), str)
+                        for item in shared_bars)
+                and all(shared_bars[i]["timestamp"] <= shared_bars[i + 1]["timestamp"]
+                        for i in range(len(shared_bars) - 1))):
+            market = market_snapshot
+    if market is None:
+        market = await bars(symbol=symbol, timeframe="1Day", limit=5, end=None)
     latest = (market.get("bars") or [None])[-1]
     price = _number(latest.get("close"), positive=True) if latest else None
     stamp = latest.get("timestamp") if latest else None
