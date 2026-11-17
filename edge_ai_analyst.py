@@ -1,4 +1,4 @@
-"""EDGE Apex v1.2.4: read-only, evidence-constrained Groq-first analyst with conservative evidence validation.
+"""EDGE Apex v1.2.5: read-only, evidence-constrained Groq-first analyst with conservative evidence validation.
 
 No orders, portfolio writes, trading signals, or autonomous tool access.
 """
@@ -92,38 +92,49 @@ _SECTION_PATHS = {
 }
 
 
+class EvidenceValidationError(ValueError):
+    """Safe diagnostic codes only: never include generated text or evidence."""
+
+
 def _validate_response(content: Any, evidence: dict | None = None) -> dict:
     if not isinstance(content, dict) or set(content) != set(_FIELDS):
-        raise ValueError('Unexpected analyst report sections')
+        raise EvidenceValidationError('REPORT:SECTION_KEYS')
     for field in _FIELDS:
         item = content[field]
         if not isinstance(item, dict) or set(item) != {'text', 'evidence_paths'}:
-            raise ValueError('Invalid section shape')
+            raise EvidenceValidationError(f'{field}:SECTION_SHAPE')
         statement, paths = item['text'], item['evidence_paths']
         if not isinstance(statement, str) or not 15 <= len(statement) <= 1400:
-            raise ValueError('Invalid section text')
+            raise EvidenceValidationError(f'{field}:TEXT_LENGTH')
         if (not isinstance(paths, list) or not paths or len(paths) > 8 or
                 any(not isinstance(p, str) or p not in _ALLOWED_PATHS for p in paths)):
-            raise ValueError('Missing or invalid citation path')
+            raise EvidenceValidationError(f'{field}:CITATION_PATH')
         if not set(paths).intersection(_SECTION_PATHS[field]):
-            raise ValueError('Section lacks topic-relevant evidence')
-        if any(re.search(pattern, statement, re.I) for pattern in _UNSUPPORTED):
-            raise ValueError('Unsupported inference or recommendation')
+            raise EvidenceValidationError(f'{field}:TOPIC_CITATION')
+        for index, pattern in enumerate(_UNSUPPORTED, 1):
+            if re.search(pattern, statement, re.I):
+                raise EvidenceValidationError(f'{field}:UNSUPPORTED_RULE_{index:02d}')
         if evidence is not None:
-            # A path must point to an actual, nonempty evidence value. Missing
-            # evidence is allowed when explicitly listed in the evidence manifest.
             for path in paths:
                 root, key = path.split('.', 1)
                 node = evidence.get(root)
                 value = node.get(key) if isinstance(node, dict) else None
                 if value is None or value == '' or value == []:
-                    raise ValueError('Citation references unavailable evidence')
+                    raise EvidenceValidationError(f'{field}:EMPTY_EVIDENCE_PATH')
     return content
+
+
+def _parse_and_validate(output: str, evidence: dict) -> dict:
+    try:
+        parsed = json.loads(output)
+    except (ValueError, TypeError):
+        raise EvidenceValidationError('REPORT:INVALID_JSON') from None
+    return _validate_response(parsed, evidence)
 
 
 def _fallback(report: dict, status: str) -> dict:
     return {
-        'version': '1.2.4', 'status': status, 'ai_model_used': False,
+        'version': '1.2.5', 'status': status, 'ai_model_used': False,
         'symbol': report.get('symbol'), 'baseline_analyst_report': report,
         'recommendation_eligible': False, 'investment_action': 'NO_BUY_HOLD_SELL_RECOMMENDATION',
         'read_only': True, 'trading_enabled': False, 'autopilot_enabled': False,
@@ -144,44 +155,66 @@ async def _gemini_request(key: str, model: str, payload: dict, evidence: dict) -
         output = ''.join(part.get('text', '') for part in parts if isinstance(part, dict))
         if not output:
             return None, 'EMPTY_OUTPUT'
-        return _validate_response(json.loads(output), evidence), 'OK'
+        return _parse_and_validate(output, evidence), 'OK'
+    except EvidenceValidationError as exc:
+        return None, 'REJECTED:' + str(exc)
     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
-        return None, 'REQUEST_OR_VALIDATION_FAILED'
+        return None, 'REQUEST_OR_RESPONSE_ERROR'
 
 
 async def _groq_request(key: str, model: str, evidence: dict) -> tuple[dict | None, str]:
-    # Groq's documented OpenAI-compatible Chat Completions API; no SDK required.
     if not re.fullmatch(r'[a-zA-Z0-9._/-]{2,100}', model):
         return None, 'INVALID_MODEL_CONFIGURATION'
     instruction = (_SYSTEM + '\nThe response MUST be a JSON object with exactly these keys: '
                    + ', '.join(_FIELDS) + '. Each key maps to an object containing '
-                   'text (15-1400 characters) and evidence_paths (array of allowed paths).')
-    request = {
-        'model': model,
-        'messages': [
-            {'role': 'system', 'content': instruction},
-            {'role': 'user', 'content': 'Allowed evidence paths: ' + ', '.join(sorted(_ALLOWED_PATHS))
-             + '\nEvidence JSON: ' + json.dumps(evidence, ensure_ascii=True, allow_nan=False)},
-        ],
-        'temperature': 0.1,
-        'max_completion_tokens': 3000,
-        'response_format': {'type': 'json_object'},
-    }
+                   'text (15-1400 characters) and evidence_paths (array of allowed paths). '
+                   'Use only nonempty evidence paths and topic-relevant citations. '
+                   'A lack of evidence is uncertainty, not a negative investment conclusion.')
+    evidence_message = ('Allowed evidence paths: ' + ', '.join(sorted(_ALLOWED_PATHS))
+                        + '\nEvidence JSON: ' + json.dumps(evidence, ensure_ascii=True, allow_nan=False))
+    messages = [
+        {'role': 'system', 'content': instruction},
+        {'role': 'user', 'content': evidence_message},
+    ]
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(18.0, connect=5.0)) as client:
-            response = await client.post(
-                'https://api.groq.com/openai/v1/chat/completions',
-                headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
-                json=request)
-        if response.status_code != 200:
-            return None, f'HTTP_{response.status_code}'
-        body = response.json()
-        output = body['choices'][0]['message']['content']
-        if not isinstance(output, str) or not output:
-            return None, 'EMPTY_OUTPUT'
-        return _validate_response(json.loads(output), evidence), 'OK'
+            for attempt in range(2):
+                request = {
+                    'model': model,
+                    'messages': messages,
+                    'temperature': 0.1 if attempt == 0 else 0,
+                    'max_completion_tokens': 3000,
+                    'response_format': {'type': 'json_object'},
+                }
+                response = await client.post(
+                    'https://api.groq.com/openai/v1/chat/completions',
+                    headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
+                    json=request)
+                if response.status_code != 200:
+                    return None, f'HTTP_{response.status_code}'
+                body = response.json()
+                output = body['choices'][0]['message']['content']
+                if not isinstance(output, str) or not output:
+                    return None, 'EMPTY_OUTPUT'
+                try:
+                    result = _parse_and_validate(output, evidence)
+                    return result, 'OK' if attempt == 0 else 'OK_AFTER_CORRECTION'
+                except EvidenceValidationError as exc:
+                    code = str(exc)
+                    if attempt == 1:
+                        return None, 'REJECTED_AFTER_CORRECTION:' + code
+                    # One fresh correction request, with no rejected output echoed.
+                    # The model receives only the bounded diagnostic code.
+                    messages = messages + [{'role': 'user', 'content':
+                        'Your previous report failed validation (' + code + '). '
+                        'Regenerate all seven sections from the SAME evidence. '
+                        'Avoid unsupported comparisons, growth claims, corporate events, '
+                        'and negative risk conclusions inferred from missing data. '
+                        'Cite only available paths relevant to each section. '
+                        'Return the exact JSON structure.'}]
     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
-        return None, 'REQUEST_OR_VALIDATION_FAILED'
+        return None, 'REQUEST_OR_RESPONSE_ERROR'
+    return None, 'REQUEST_OR_RESPONSE_ERROR'
 
 
 async def generate_ai_report(report: dict) -> dict:
@@ -242,7 +275,7 @@ async def generate_ai_report(report: dict) -> dict:
         status = 'AI_NOT_CONFIGURED' if not (gemini_key or groq_key) else 'AI_UNAVAILABLE_OR_OUTPUT_REJECTED'
         return {**_fallback(report, status), 'provider_attempts': attempts}
     return {
-        'version': '1.2.4', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
+        'version': '1.2.5', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
         'provider': provider, 'model': model, 'symbol': report.get('symbol'),
         'sections': sections, 'provider_attempts': attempts,
         'citation_note': 'Evidence paths refer to the deterministic analyst report; claims remain unverified.',
