@@ -83,58 +83,109 @@ def _fallback(report: dict, status: str) -> dict:
     }
 
 
-async def generate_ai_report(report: dict) -> dict:
-    """One bounded model call; fallback on missing configuration or model failure."""
-    if not isinstance(report, dict):
-        raise ValueError('A deterministic analyst report is required')
-    key = os.getenv('GEMINI_API_KEY', '').strip()
-    if not key:
-        return _fallback(report, 'AI_NOT_CONFIGURED')
-    model = os.getenv('EDGE_AI_MODEL', 'gemini-2.5-flash').strip()
-    if not re.fullmatch(r'gemini-[a-zA-Z0-9._-]{2,80}', model):
-        return _fallback(report, 'INVALID_MODEL_CONFIGURATION')
-    evidence = _compact_evidence(report)
-    schema = {
-        'type': 'OBJECT', 'properties': {
-            f: {'type': 'OBJECT', 'properties': {
-                'text': {'type': 'STRING'},
-                'evidence_paths': {'type': 'ARRAY', 'items': {'type': 'STRING'}}},
-                'required': ['text', 'evidence_paths']}
-            for f in _FIELDS},
-        'required': list(_FIELDS)}
-    payload = {
-        'systemInstruction': {'parts': [{'text': _SYSTEM}]},
-        'contents': [{'role': 'user', 'parts': [{'text':
-            'Write a bounded analyst research report from this JSON evidence only. '
-            'Every evidence_paths item must be one of: ' + ', '.join(sorted(_ALLOWED_PATHS)) +
-            '\nEvidence:\n' + json.dumps(evidence, ensure_ascii=True, allow_nan=False)}]}],
-        'generationConfig': {
-            'temperature': 0, 'responseMimeType': 'application/json',
-            'responseSchema': schema, 'maxOutputTokens': 3000,
-        },
-    }
+async def _gemini_request(key: str, model: str, payload: dict) -> tuple[dict | None, str]:
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=8.0)) as client:
             response = await client.post(
                 f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
-                headers={'x-goog-api-key': key, 'Content-Type': 'application/json'},
-                json=payload)
-            response.raise_for_status()
-            body = response.json()
+                headers={'x-goog-api-key': key, 'Content-Type': 'application/json'}, json=payload)
+        if response.status_code != 200:
+            return None, f'HTTP_{response.status_code}'
+        body = response.json()
         candidates = body.get('candidates') or []
-        if not candidates:
-            return _fallback(report, 'MODEL_REFUSED_OR_EMPTY')
-        parts = candidates[0].get('content', {}).get('parts', [])
+        parts = candidates[0].get('content', {}).get('parts', []) if candidates else []
         output = ''.join(part.get('text', '') for part in parts if isinstance(part, dict))
         if not output:
-            return _fallback(report, 'MODEL_REFUSED_OR_EMPTY')
-        sections = _validate_response(json.loads(output))
-    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError):
-        return _fallback(report, 'AI_UNAVAILABLE_OR_OUTPUT_REJECTED')
+            return None, 'EMPTY_OUTPUT'
+        return _validate_response(json.loads(output)), 'OK'
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
+        return None, 'REQUEST_OR_VALIDATION_FAILED'
+
+
+async def _groq_request(key: str, model: str, evidence: dict) -> tuple[dict | None, str]:
+    # Groq's documented OpenAI-compatible Chat Completions API; no SDK required.
+    if not re.fullmatch(r'[a-zA-Z0-9._/-]{2,100}', model):
+        return None, 'INVALID_MODEL_CONFIGURATION'
+    instruction = (_SYSTEM + '\nThe response MUST be a JSON object with exactly these keys: '
+                   + ', '.join(_FIELDS) + '. Each key maps to an object containing '
+                   'text (15-1400 characters) and evidence_paths (array of allowed paths).')
+    request = {
+        'model': model,
+        'messages': [
+            {'role': 'system', 'content': instruction},
+            {'role': 'user', 'content': 'Allowed evidence paths: ' + ', '.join(sorted(_ALLOWED_PATHS))
+             + '\nEvidence JSON: ' + json.dumps(evidence, ensure_ascii=True, allow_nan=False)},
+        ],
+        'temperature': 0.1,
+        'max_completion_tokens': 3000,
+        'response_format': {'type': 'json_object'},
+    }
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=8.0)) as client:
+            response = await client.post(
+                'https://api.groq.com/openai/v1/chat/completions',
+                headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
+                json=request)
+        if response.status_code != 200:
+            return None, f'HTTP_{response.status_code}'
+        body = response.json()
+        output = body['choices'][0]['message']['content']
+        if not isinstance(output, str) or not output:
+            return None, 'EMPTY_OUTPUT'
+        return _validate_response(json.loads(output)), 'OK'
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
+        return None, 'REQUEST_OR_VALIDATION_FAILED'
+
+
+async def generate_ai_report(report: dict) -> dict:
+    """Gemini first; Groq backup on provider or output failure; never trade."""
+    if not isinstance(report, dict):
+        raise ValueError('A deterministic analyst report is required')
+    evidence = _compact_evidence(report)
+    gemini_key = os.getenv('GEMINI_API_KEY', '').strip()
+    groq_key = os.getenv('GROQ_API_KEY', '').strip()
+    gemini_model = os.getenv('EDGE_AI_MODEL', 'gemini-2.5-flash').strip()
+    groq_model = os.getenv('EDGE_BACKUP_AI_MODEL', 'openai/gpt-oss-20b').strip()
+    attempts = []
+    sections = None
+    provider = None
+    model = None
+    if gemini_key:
+        if re.fullmatch(r'gemini-[a-zA-Z0-9._-]{2,80}', gemini_model):
+            schema = {'type': 'OBJECT', 'properties': {
+                f: {'type': 'OBJECT', 'properties': {
+                    'text': {'type': 'STRING'},
+                    'evidence_paths': {'type': 'ARRAY', 'items': {'type': 'STRING'}}},
+                    'required': ['text', 'evidence_paths']} for f in _FIELDS},
+                'required': list(_FIELDS)}
+            payload = {
+                'systemInstruction': {'parts': [{'text': _SYSTEM}]},
+                'contents': [{'role': 'user', 'parts': [{'text':
+                    'Write the seven-section analyst report. Allowed paths: '
+                    + ', '.join(sorted(_ALLOWED_PATHS))
+                    + '\nEvidence: ' + json.dumps(evidence, ensure_ascii=True, allow_nan=False)}]}],
+                'generationConfig': {'temperature': 0, 'responseMimeType': 'application/json',
+                                     'responseSchema': schema, 'maxOutputTokens': 3000},
+            }
+            sections, status = await _gemini_request(gemini_key, gemini_model, payload)
+        else:
+            status = 'INVALID_MODEL_CONFIGURATION'
+        attempts.append({'provider': 'gemini', 'status': status})
+        if sections is not None:
+            provider, model = 'gemini', gemini_model
+    if sections is None and groq_key:
+        sections, status = await _groq_request(groq_key, groq_model, evidence)
+        attempts.append({'provider': 'groq', 'status': status})
+        if sections is not None:
+            provider, model = 'groq', groq_model
+    if sections is None:
+        status = 'AI_NOT_CONFIGURED' if not (gemini_key or groq_key) else 'AI_UNAVAILABLE_OR_OUTPUT_REJECTED'
+        return {**_fallback(report, status), 'provider_attempts': attempts}
     return {
-        'version': '1.1.0', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
-        'model': model, 'symbol': report.get('symbol'), 'sections': sections,
-        'citation_note': 'Evidence paths reference the deterministic analyst report; citations are not independently verified.',
+        'version': '1.1.2', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
+        'provider': provider, 'model': model, 'symbol': report.get('symbol'),
+        'sections': sections, 'provider_attempts': attempts,
+        'citation_note': 'Evidence paths refer to the deterministic analyst report; claims remain unverified.',
         'baseline_analyst_report': report,
         'investment_action': 'NO_BUY_HOLD_SELL_RECOMMENDATION',
         'recommendation_eligible': False, 'read_only': True,
