@@ -18,6 +18,7 @@ from valuation_research import valuation_research
 from filing_catalysts import extract_filing_catalysts
 from catalyst_interpretation import interpret_catalysts
 from catalyst_verification import verify_catalyst_evidence
+from quarterly_reconciliation import reconcile_quarterly_financials
 
 # Preserve the existing v0.9.16 pure narrative composer without a second
 # valuation request. This import is resolved below in this replacement file.
@@ -85,7 +86,7 @@ def compose_narrative(intelligence, valuation):
              "forward_earnings_and_consensus_estimates_missing",
              "fair_value_model_missing"]
     return {
-        "version": "0.9.23", "symbol": valuation.get("symbol"),
+        "version": "0.9.24", "symbol": valuation.get("symbol"),
         "narrative_type": "DETERMINISTIC_EVIDENCE_SUMMARY_NOT_GENERATIVE_AI",
         "research_signal": intelligence.get("research_signal"),
         "bull_case_observations": bull, "bear_case_and_valuation_risks": bear,
@@ -324,6 +325,7 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
 
     interpretation = interpret_catalysts(catalyst_evidence)
     verification = verify_catalyst_evidence(catalyst_evidence, interpretation, valuation)
+    quarterly_reconciliation = await reconcile_quarterly_financials(cik, catalyst_evidence)
     narrative.update({
         "snapshot": {"started_at_utc": started.isoformat(),
                      "completed_at_utc": dt.datetime.now(UTC).isoformat(),
@@ -333,6 +335,7 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
         "filing_catalyst_evidence": catalyst_evidence,
         "catalyst_interpretation": interpretation,
         "catalyst_verification": verification,
+        "quarterly_reconciliation": quarterly_reconciliation,
         "filing_content_intelligence": {"source": "SEC_EDGAR_ARCHIVES_AND_SUBMISSIONS",
             "status": content_status, "events": content_events,
             "note": "SEC item codes are disclosure categories, not earnings surprises, stock-price catalysts, or predictions. Separate exhibit extraction and verification sections report their own limitations."},
@@ -357,4 +360,5 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
             "Financial data, share-class coverage and corporate actions remain independently unverified.",
         ],
     })
+    narrative["version"] = "0.9.24"
     return narrative
