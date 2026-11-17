@@ -15,6 +15,7 @@ from technical_analysis import analyze_bars
 from opportunity_scoring import score_opportunities
 from research_intelligence import synthesize_research
 from valuation_research import valuation_research
+from filing_catalysts import extract_filing_catalysts
 
 # Preserve the existing v0.9.16 pure narrative composer without a second
 # valuation request. This import is resolved below in this replacement file.
@@ -82,7 +83,7 @@ def compose_narrative(intelligence, valuation):
              "forward_earnings_and_consensus_estimates_missing",
              "fair_value_model_missing"]
     return {
-        "version": "0.9.18", "symbol": valuation.get("symbol"),
+        "version": "0.9.19", "symbol": valuation.get("symbol"),
         "narrative_type": "DETERMINISTIC_EVIDENCE_SUMMARY_NOT_GENERATIVE_AI",
         "research_signal": intelligence.get("research_signal"),
         "bull_case_observations": bull, "bear_case_and_valuation_risks": bear,
@@ -304,6 +305,7 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
 
     events, events_status = [], "UNAVAILABLE"
     content_events, content_status = [], "UNAVAILABLE"
+    catalyst_evidence = {"version": "0.9.19", "status": "UNAVAILABLE", "events": []}
     cik = str(valuation.get("cik") or "")
     if cik.isdigit():
         try:
@@ -314,6 +316,7 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
                 events_status = "AVAILABLE" if events else "NO_RECENT_MATCHING_FILINGS"
                 content_events = await _filing_content_evidence(submissions, cik)
                 content_status = "AVAILABLE" if content_events else "NO_ELIGIBLE_RECENT_8K"
+                catalyst_evidence = await extract_filing_catalysts(submissions, cik)
         except (HTTPException, ValueError, TypeError):
             events_status = "PROVIDER_UNAVAILABLE"
 
@@ -323,6 +326,7 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
                      "valuation_research_calls": 1,
                      "technical_daily_bar_session_matches_valuation": same_session,
                      "same_atomic_provider_snapshot": False},
+        "filing_catalyst_evidence": catalyst_evidence,
         "filing_content_intelligence": {"source": "SEC_EDGAR_ARCHIVES_AND_SUBMISSIONS",
             "status": content_status, "events": content_events,
             "note": "SEC item codes are disclosure categories, not earnings surprises, stock-price catalysts, or predictions. Exhibits are not inspected."},
@@ -342,7 +346,7 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
             "Valuation is fetched once, but its underlying SEC and Alpaca requests are not atomic.",
             "Technical candles are fetched separately; same session does not guarantee identical price snapshots.",
             "SEC submissions are filing events, not verified news summaries or future earnings dates.",
-            "Only up to three 8-K primary documents are fetched, each limited to 1 MB; exhibits are not analyzed.",
+            "Up to three 8-Ks and selected exhibits are inspected; excerpts are not complete filing summaries.",
             "Financial data, share-class coverage and corporate actions remain independently unverified.",
         ],
     })
