@@ -15,7 +15,7 @@ from market_data import bars
 from technical_analysis import analyze_bars
 from opportunity_scoring import score_opportunities
 from research_intelligence import synthesize_research
-from valuation_research import valuation_research
+from valuation_research import _valuation_research
 from filing_catalysts import extract_filing_catalysts, _fetch_bytes, MAX_BYTES
 from catalyst_interpretation import interpret_catalysts
 from catalyst_verification import verify_catalyst_evidence
@@ -268,14 +268,28 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
     started = dt.datetime.now(UTC)
     perf_start = time.perf_counter()
     stage_ms = {}
-    # Exactly one valuation-research call per narrative request.
-    valuation = await valuation_research(symbol=symbol)
-    stage_ms["valuation"] = round((time.perf_counter() - perf_start) * 1000, 1)
+    # One 100-bar request supplies both technical analysis and valuation.
+    # If technical history is unavailable, valuation retains its independent
+    # 5-bar fallback so technical errors do not silently erase valuation.
+    market_start = time.perf_counter()
+    history = None
+    history_error = None
+    try:
+        history = await bars(symbol=symbol, timeframe="1Day", limit=100, end=None)
+    except (HTTPException, ValueError, KeyError, TypeError) as exc:
+        history_error = exc
+    stage_ms["market_data_shared"] = round((time.perf_counter() - market_start) * 1000, 1)
+
+    valuation_start = time.perf_counter()
+    valuation = await _valuation_research(symbol, market_snapshot=history)
+    stage_ms["valuation"] = round((time.perf_counter() - valuation_start) * 1000, 1)
+
     tech_start = time.perf_counter()
     technical, candles, tech_error = None, None, None
     try:
-        history = await bars(symbol=symbol, timeframe="1Day", limit=100, end=None)
-        candles = history.get("bars") or []
+        if history_error is not None:
+            raise history_error
+        candles = (history or {}).get("bars") or []
         if len(candles) < 51:
             tech_error = "insufficient_daily_candles"
             candles = None
@@ -292,8 +306,7 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
         tech_error = f"technical_unavailable_{exc.status_code}" if isinstance(exc, HTTPException) else "technical_calculation_unavailable"
         candles = None
 
-    # The valuation endpoint retrieves its own price bar. Do not assert a
-    # shared market snapshot unless the two latest bar timestamps match.
+    # Same bar object is reused, but SEC and market data are not atomic.
     market = valuation.get("market_evidence") or {}
     price_stamp = market.get("timestamp")
     technical_stamp = candles[-1].get("timestamp") if candles else None
@@ -386,7 +399,7 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
     )
     narrative["version"] = "0.9.26"
     stage_ms["narrative_total"] = round((time.perf_counter() - perf_start) * 1000, 1)
-    narrative["performance_diagnostics"] = {"version": "1.2.2", "stage_ms": stage_ms, "timings_are_server_elapsed_not_provider_latency": True}
+    narrative["performance_diagnostics"] = {"version": "1.2.3", "stage_ms": stage_ms, "timings_are_server_elapsed_not_provider_latency": True}
     return narrative
 
 # --- EDGE Apex v1.0.0: deterministic analyst prototype ---
@@ -512,7 +525,7 @@ async def edge_ai_analyst(symbol: str = Query(..., min_length=1, max_length=15))
     result = await generate_ai_report(baseline)
     if isinstance(result, dict):
         result["performance_diagnostics"] = {
-            "version": "1.2.2",
+            "version": "1.2.3",
             "stage_ms": {**(snapshot.get("performance_diagnostics", {}).get("stage_ms", {})),
                          "ai_generation_total": round((time.perf_counter() - ai_start) * 1000, 1),
                          "request_total": round((time.perf_counter() - request_start) * 1000, 1)},
