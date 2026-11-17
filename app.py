@@ -15,13 +15,14 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from market_data import router as market_data_router
 from batch_scanner import router as batch_scanner_router
+from opportunity_radar import router as opportunity_radar_router
 from hybrid_strategy import router as hybrid_strategy_router
 from company_research import router as company_research_router
 from historical_research import router as historical_research_router
 from valuation_research import router as valuation_research_router
 from research_intelligence import router as research_intelligence_router
 from research_narratives import router as research_narratives_router
-VERSION = "0.8.0"
+VERSION = "1.3.0"
 PAPER_URL = "https://paper-api.alpaca.markets"
 BASE_DIR = Path(__file__).resolve().parent
 RISK_PER_TRADE = 0.005
@@ -71,6 +72,7 @@ app.include_router(
 )
 app.include_router(valuation_research_router, dependencies=[Depends(token_check)])
 app.include_router(historical_research_router, dependencies=[Depends(token_check)])
+app.include_router(opportunity_radar_router, dependencies=[Depends(token_check)])
 def database_connection():
     url = os.getenv("DATABASE_URL", "").strip()
     if not url:
