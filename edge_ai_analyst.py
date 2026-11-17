@@ -1,4 +1,4 @@
-"""EDGE Apex v1.3.6: read-only, evidence-constrained Groq-first analyst with conservative evidence validation.
+"""EDGE Apex v1.3.7: read-only, evidence-constrained Groq-first analyst with conservative evidence validation.
 
 No orders, portfolio writes, trading signals, or autonomous tool access.
 """
@@ -103,6 +103,10 @@ _INTEGRITY_PATTERNS = (
     r"\b(?:missing|unavailable|absent|lack(?:ing)?|insufficient|unverified|incomplete|unknown|uncertain|limited)\b.{0,130}\b(?:heighten(?:s|ed)?|elevat(?:e|es|ed)|amplif(?:y|ies|ied)|increas(?:e|es|ed)|greater|higher|more)\b.{0,45}\b(?:downside|bearish|loss(?:es)?|volatility|price risk|risk of decline)\b",
     r"\b(?:downside|bearish|loss(?:es)?|volatility|price risk|risk of decline)\b.{0,80}\b(?:heighten(?:s|ed)?|elevat(?:e|es|ed)|amplif(?:y|ies|ied)|increas(?:e|es|ed)|greater|higher|more)\b.{0,130}\b(?:missing|unavailable|absent|lack(?:ing)?|insufficient|unverified|incomplete|unknown|uncertain|limited)\b",
     r"\b(?:missing|unavailable|absent|lack(?:ing)?|insufficient|unverified|incomplete)\b.{0,130}\b(?:likely|expect(?:ed)?|will|should|must)\b.{0,45}\b(?:fall|decline|drop|underperform|lose value|rally|rise)\b",
+    # Do not convert unverified evidence or an internal technical label into a price-risk forecast.
+    r"\b(?:potential|significant|heightened|elevated|greater|higher)\s+(?:\w+\s+){0,3}downside\s+risk(?:\s+profile)?\b",
+    r"\bdownside\s+continuation\s+risk\b",
+    r"\b(?:technical|chart|momentum)\s+(?:\w+\s+){0,5}(?:indicat(?:e|es|ing)|suggest(?:s|ing)?|signal(?:s|ing)?)\s+(?:\w+\s+){0,5}downside\b",
 )
 
 
@@ -164,7 +168,7 @@ def _parse_and_validate(output: str, evidence: dict) -> dict:
 
 def _fallback(report: dict, status: str) -> dict:
     return {
-        'version': '1.3.6', 'status': status, 'ai_model_used': False,
+        'version': '1.3.7', 'status': status, 'ai_model_used': False,
         'symbol': report.get('symbol'), 'baseline_analyst_report': report,
         'recommendation_eligible': False, 'investment_action': 'NO_BUY_HOLD_SELL_RECOMMENDATION',
         'read_only': True, 'trading_enabled': False, 'autopilot_enabled': False,
@@ -468,7 +472,7 @@ async def generate_ai_report(report: dict) -> dict:
         status = 'AI_NOT_CONFIGURED' if not (gemini_key or groq_key) else 'AI_UNAVAILABLE_OR_OUTPUT_REJECTED'
         return {**_fallback(report, status), 'provider_attempts': attempts}
     return {
-        'version': '1.3.6', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
+        'version': '1.3.7', 'status': 'GENERATED_UNVERIFIED', 'ai_model_used': True,
         'provider': provider, 'model': model, 'symbol': report.get('symbol'),
         'sections': sections, 'provider_attempts': attempts,
         'citation_note': 'Evidence paths refer to the deterministic analyst report; claims remain unverified.',
