@@ -20,6 +20,7 @@ from catalyst_interpretation import interpret_catalysts
 from catalyst_verification import verify_catalyst_evidence
 from quarterly_reconciliation import reconcile_quarterly_financials
 from cross_source_verification import cross_verify_events
+from unified_research_evidence import build_unified_evidence
 
 # Preserve the existing v0.9.16 pure narrative composer without a second
 # valuation request. This import is resolved below in this replacement file.
@@ -372,5 +373,9 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
             "Financial data, share-class coverage and corporate actions remain independently unverified.",
         ],
     })
-    narrative["version"] = "0.9.25"
+    narrative["unified_research_evidence"] = build_unified_evidence(
+        narrative, valuation, intelligence, catalyst_evidence, interpretation,
+        verification, quarterly_reconciliation, cross_source
+    )
+    narrative["version"] = "0.9.26"
     return narrative
