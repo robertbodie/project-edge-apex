@@ -1,10 +1,11 @@
-"""EDGE Apex v0.9.18 — one valuation snapshot, technical evidence, SEC filing content.
+"""EDGE Apex v1.2.2 — one valuation snapshot, technical evidence, SEC filing content.
 
 Replace research_narratives.py with this file. Read-only; no orders or writes.
 SEC submissions are historical filing events, NOT upcoming earnings or news.
 """
 import datetime as dt
 import re
+import time
 from html.parser import HTMLParser
 
 import httpx
@@ -15,7 +16,7 @@ from technical_analysis import analyze_bars
 from opportunity_scoring import score_opportunities
 from research_intelligence import synthesize_research
 from valuation_research import valuation_research
-from filing_catalysts import extract_filing_catalysts
+from filing_catalysts import extract_filing_catalysts, _fetch_bytes, MAX_BYTES
 from catalyst_interpretation import interpret_catalysts
 from catalyst_verification import verify_catalyst_evidence
 from quarterly_reconciliation import reconcile_quarterly_financials
@@ -228,38 +229,31 @@ async def _filing_content_evidence(submissions, cik, max_filings=3):
                 "market_impact": "UNKNOWN", "sentiment": "NOT_ASSESSED",
                 "upcoming_earnings_date": None,
             }
+            # Share the exact same bounded SEC archive cache key as filing_catalysts.
+            # MAX_BYTES is intentionally identical to the exhibit extractor limit.
             try:
-                async with client.stream("GET", url, headers=headers) as response:
-                    if response.status_code != 200:
-                        record["document_status"] = f"HTTP_{response.status_code}"
+                content, fetch_status = await _fetch_bytes(client, url, headers, max_bytes=MAX_BYTES)
+                if content is None:
+                    record["document_status"] = (
+                        "DOCUMENT_TOO_LARGE" if fetch_status == "TOO_LARGE"
+                        else fetch_status if fetch_status.startswith("HTTP_")
+                        else "PROVIDER_OR_PARSE_ERROR"
+                    )
+                else:
+                    parser = _VisibleText()
+                    parser.feed(content.decode("utf-8", errors="replace"))
+                    text = re.sub(r"\s+", " ", " ".join(parser.parts)).strip()
+                    if len(text) >= 100:
+                        record["document_status"] = "CONTENT_RETRIEVED"
+                        record["content_evidence"] = {
+                            "characters_extracted": len(text),
+                            "item_heading_matches": sorted(set(re.findall(
+                                r"\bItem\s+(\d{1,2}\.\d{2})\b", text, re.I
+                            )))[:20],
+                            "note": "Item codes from SEC submissions metadata; content retrieval is not exhibit analysis."
+                        }
                     else:
-                        content = bytearray()
-                        too_large = False
-                        async for chunk in response.aiter_bytes():
-                            content.extend(chunk)
-                            if len(content) > 1_000_000:
-                                too_large = True
-                                break
-                        if too_large:
-                            record["document_status"] = "DOCUMENT_TOO_LARGE"
-                        else:
-                            html = content.decode("utf-8", errors="replace")
-                            parser = _VisibleText()
-                            parser.feed(html)
-                            text = re.sub(r"\s+", " ", " ".join(parser.parts)).strip()
-                            # SEC filing item metadata is authoritative for item labels;
-                            # text inspection only confirms the fetched document is readable.
-                            if len(text) >= 100:
-                                record["document_status"] = "CONTENT_RETRIEVED"
-                                record["content_evidence"] = {
-                                    "characters_extracted": len(text),
-                                    "item_heading_matches": sorted(set(re.findall(
-                                        r"\bItem\s+(\d{1,2}\.\d{2})\b", text, re.I
-                                    )))[:20],
-                                    "note": "Item codes from SEC submissions metadata; content retrieval is not exhibit analysis."
-                                }
-                            else:
-                                record["document_status"] = "INSUFFICIENT_READABLE_TEXT"
+                        record["document_status"] = "INSUFFICIENT_READABLE_TEXT"
             except (httpx.RequestError, UnicodeError, ValueError):
                 record["document_status"] = "PROVIDER_OR_PARSE_ERROR"
             output.append(record)
@@ -272,8 +266,12 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
     if not re.fullmatch(r"[A-Z0-9.-]+", symbol):
         raise HTTPException(422, "Invalid ticker symbol")
     started = dt.datetime.now(UTC)
+    perf_start = time.perf_counter()
+    stage_ms = {}
     # Exactly one valuation-research call per narrative request.
     valuation = await valuation_research(symbol=symbol)
+    stage_ms["valuation"] = round((time.perf_counter() - perf_start) * 1000, 1)
+    tech_start = time.perf_counter()
     technical, candles, tech_error = None, None, None
     try:
         history = await bars(symbol=symbol, timeframe="1Day", limit=100, end=None)
@@ -305,6 +303,7 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
         candles = None
         tech_error = "valuation_technical_price_session_mismatch_or_unavailable"
 
+    stage_ms["technical"] = round((time.perf_counter() - tech_start) * 1000, 1)
     intelligence = synthesize_research(valuation, technical, tech_error, candles)
     narrative = compose_narrative(intelligence, valuation)
 
@@ -312,6 +311,7 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
     content_events, content_status = [], "UNAVAILABLE"
     catalyst_evidence = {"version": "0.9.19", "status": "UNAVAILABLE", "events": []}
     cik = str(valuation.get("cik") or "")
+    filings_start = time.perf_counter()
     if cik.isdigit():
         try:
             async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
@@ -319,15 +319,22 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
             if isinstance(submissions, dict):
                 events = _filing_events(submissions)
                 events_status = "AVAILABLE" if events else "NO_RECENT_MATCHING_FILINGS"
+                content_start = time.perf_counter()
                 content_events = await _filing_content_evidence(submissions, cik)
+                stage_ms["filing_content"] = round((time.perf_counter() - content_start) * 1000, 1)
                 content_status = "AVAILABLE" if content_events else "NO_ELIGIBLE_RECENT_8K"
+                catalyst_start = time.perf_counter()
                 catalyst_evidence = await extract_filing_catalysts(submissions, cik)
+                stage_ms["filing_catalysts"] = round((time.perf_counter() - catalyst_start) * 1000, 1)
         except (HTTPException, ValueError, TypeError):
             events_status = "PROVIDER_UNAVAILABLE"
 
+    stage_ms["filings_total"] = round((time.perf_counter() - filings_start) * 1000, 1)
     interpretation = interpret_catalysts(catalyst_evidence)
     verification = verify_catalyst_evidence(catalyst_evidence, interpretation, valuation)
+    reconcile_start = time.perf_counter()
     quarterly_reconciliation = await reconcile_quarterly_financials(cik, catalyst_evidence)
+    stage_ms["quarterly_reconciliation"] = round((time.perf_counter() - reconcile_start) * 1000, 1)
     cross_source = cross_verify_events(catalyst_evidence, interpretation, verification, quarterly_reconciliation)
     # Avoid stale false flags: the original provenance verifier does not perform
     # quarterly reconciliation, while the dedicated module may have done so.
@@ -378,6 +385,8 @@ async def research_narrative(symbol: str = Query(..., min_length=1, max_length=1
         verification, quarterly_reconciliation, cross_source
     )
     narrative["version"] = "0.9.26"
+    stage_ms["narrative_total"] = round((time.perf_counter() - perf_start) * 1000, 1)
+    narrative["performance_diagnostics"] = {"version": "1.2.2", "stage_ms": stage_ms, "timings_are_server_elapsed_not_provider_latency": True}
     return narrative
 
 # --- EDGE Apex v1.0.0: deterministic analyst prototype ---
@@ -496,9 +505,20 @@ from edge_ai_analyst import generate_ai_report
 @router.get('/analyst/ai', tags=['edge-ai-analyst'])
 async def edge_ai_analyst(symbol: str = Query(..., min_length=1, max_length=15)):
     """Read-only generative research, based on the existing deterministic report."""
+    request_start = time.perf_counter()
     snapshot = await research_narrative(symbol=symbol)
     baseline = build_analyst_report(snapshot)
-    return await generate_ai_report(baseline)
+    ai_start = time.perf_counter()
+    result = await generate_ai_report(baseline)
+    if isinstance(result, dict):
+        result["performance_diagnostics"] = {
+            "version": "1.2.2",
+            "stage_ms": {**(snapshot.get("performance_diagnostics", {}).get("stage_ms", {})),
+                         "ai_generation_total": round((time.perf_counter() - ai_start) * 1000, 1),
+                         "request_total": round((time.perf_counter() - request_start) * 1000, 1)},
+            "provider_attempt_details": "See existing provider_attempts; individual validation timings not instrumented",
+        }
+    return result
 
 
 # --- EDGE Apex v1.1.1: Gemini model discovery (read-only diagnostics) ---
