@@ -160,7 +160,7 @@ async def discover_breakouts(
     rejected += [r for _, r, _ in outcomes if r is not None]
     failures = [f for _, _, f in outcomes if f is not None]
     ranked = sorted((a for a in assessed if include_no_setup or a["stage"] != "no_setup"), key=_rank_key)
-    total = directory.get("total_eligible")
+    total = first.get("total_eligible")
     return {
         "version": VERSION,
         "status": "complete" if not failures else "partial" if assessed else "unavailable",
@@ -173,7 +173,7 @@ async def discover_breakouts(
         "sampled_page_offsets": page_offsets,
         "eligible_not_selected_count": eligible_unselected,
         "directory_records_unexamined_estimate": max(0, total - records_examined),
-        "next_offset": directory.get("next_offset"),
+        "next_offset": first.get("next_offset"),
         "directory_records_examined": records_examined,
         "selected_count": len(selected),
         "analyzed_count": len(assessed),
