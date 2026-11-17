@@ -19,6 +19,7 @@ from hybrid_strategy import router as hybrid_strategy_router
 from company_research import router as company_research_router
 from historical_research import router as historical_research_router
 from valuation_research import router as valuation_research_router
+from research_intelligence import router as research_intelligence_router
 VERSION = "0.8.0"
 PAPER_URL = "https://paper-api.alpaca.markets"
 BASE_DIR = Path(__file__).resolve().parent
@@ -57,6 +58,10 @@ app.include_router(
 )
 app.include_router(
     company_research_router,
+    dependencies=[Depends(token_check)]
+)
+app.include_router(
+    research_intelligence_router,
     dependencies=[Depends(token_check)]
 )
 app.include_router(valuation_research_router, dependencies=[Depends(token_check)])
