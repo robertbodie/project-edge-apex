@@ -59,6 +59,7 @@ app.include_router(
     company_research_router,
     dependencies=[Depends(token_check)]
 )
+app.include_router(valuation_research_router, dependencies=[Depends(token_check)])
 app.include_router(historical_research_router, dependencies=[Depends(token_check)])
 def database_connection():
     url = os.getenv("DATABASE_URL", "").strip()
@@ -68,10 +69,7 @@ def database_connection():
         raise RuntimeError("DATABASE_URL must be PostgreSQL")
     return psycopg.connect(url, sslmode="require", connect_timeout=10,
                            row_factory=dict_row, autocommit=True)
-    app.include_router(
-    valuation_research_router,
-    dependencies=[Depends(token_check)]
-)
+    
 
 def initialize_database():
     # Existing v0.5 tables are maintained. v0.7 tables are migrated in Supabase.
