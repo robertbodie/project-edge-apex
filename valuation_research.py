@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from company_research import SEC, _get, _headers, company_research
 from market_data import bars
+from evidence_quality import assess_valuation_evidence
 
 router = APIRouter(prefix="/api/research", tags=["valuation-research"])
 UTC = dt.timezone.utc
@@ -296,8 +297,8 @@ async def valuation_research(symbol: str = Query(..., min_length=1, max_length=1
     if flow["operating_cash_flow"] and revenue and flow["operating_cash_flow"]["period_end"] != revenue.get("period_end"):
         warnings.append("fcf_and_revenue_different_fiscal_years")
 
-    return {
-        "version": "0.9.12", "symbol": symbol, "company": research.get("company"),
+    result = {
+        "version": "0.9.13", "symbol": symbol, "company": research.get("company"),
         "cik": cik, "retrieved_at_utc": now.isoformat(),
         "market_evidence": {"reference_price_usd": price, "timestamp": stamp,
                             "price_age_hours": price_age_hours, "provider": "alpaca",
@@ -335,3 +336,8 @@ async def valuation_research(symbol: str = Query(..., min_length=1, max_length=1
         "trading_enabled": False, "autopilot_enabled": False,
         "note": "Indicative historical valuation. TTM uses SEC FY+YTD-prior YTD, subject to filing and concept comparability. Not a verified live quote or investment recommendation."
     }
+
+    result["evidence_quality_gate"] = assess_valuation_evidence(result)
+    result["data_quality"]["warnings"] = list(dict.fromkeys(
+        result["data_quality"]["warnings"] + [w["code"] for w in result["evidence_quality_gate"]["source_warnings"]]))
+    return result
