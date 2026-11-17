@@ -25,13 +25,14 @@ from breakout_stage_backtest import router as breakout_stage_backtest_router
 from multi_breakout_stage_backtest import router as multi_breakout_stage_backtest_router
 from retest_validation import router as retest_validation_router
 from retest_data_quality import router as retest_data_quality_router
+from multi_strategy_research import router as multi_strategy_research_router
 from hybrid_strategy import router as hybrid_strategy_router
 from company_research import router as company_research_router
 from historical_research import router as historical_research_router
 from valuation_research import router as valuation_research_router
 from research_intelligence import router as research_intelligence_router
 from research_narratives import router as research_narratives_router
-VERSION = "1.5.4"
+VERSION = "1.5.5"
 PAPER_URL = "https://paper-api.alpaca.markets"
 BASE_DIR = Path(__file__).resolve().parent
 RISK_PER_TRADE = 0.005
@@ -91,6 +92,7 @@ app.include_router(breakout_stage_backtest_router, dependencies=[Depends(token_c
 app.include_router(multi_breakout_stage_backtest_router, dependencies=[Depends(token_check)])
 app.include_router(retest_validation_router, dependencies=[Depends(token_check)])
 app.include_router(retest_data_quality_router, dependencies=[Depends(token_check)])
+app.include_router(multi_strategy_research_router, dependencies=[Depends(token_check)])
 def database_connection():
     url = os.getenv("DATABASE_URL", "").strip()
     if not url:
@@ -464,4 +466,3 @@ async def resume(authorized: bool = Depends(token_check)):
 def version():
     return {"name": "EDGE Apex", "version": VERSION, "mode": "paper",
             "execution": "disabled", "database": "postgresql"}
-    
