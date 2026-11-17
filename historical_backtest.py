@@ -18,7 +18,7 @@ from technical_analysis import analyze_bars
 from opportunity_scoring import score_opportunities
 
 router = APIRouter(prefix="/api/backtest", tags=["historical-backtest"])
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 HORIZONS = (5, 10, 20, 60)
 
 
@@ -127,11 +127,13 @@ def run_backtest(symbol: str, bars: list[dict], spy_bars: list[dict],
             }
         if outcomes is None:
             continue
+        strategy_scores = {item["strategy"]: item["score"] for item in scoring["all_strategies"]}
         score = scoring["best_score"]
         bucket = "80_100" if score >= 80 else ("60_79" if score >= 60 else "0_59")
         samples.append({"date": date, "symbol": symbol.upper(),
                         "score": score, "bucket": bucket,
                         "best_strategy": scoring["best_strategy"],
+                        "strategy_scores": strategy_scores,
                         "outcomes": outcomes})
 
     summary = {}
@@ -144,6 +146,42 @@ def run_backtest(symbol: str, bars: list[dict], spy_bars: list[dict],
                 "excess": _summarize([s["outcomes"][str(h)]["excess_return_percentage_points"] for s in group]),
                 "drawdown": _summarize([s["outcomes"][str(h)]["max_close_drawdown_percent"] for s in group]),
             } for h in HORIZONS}}
+    # Per-strategy evaluation uses each strategy's own score, not the maximum
+    # across all strategies. A signal is qualified at the existing 80 threshold.
+    strategy_analysis = {}
+    for strategy in ("trend_continuation", "breakout", "pullback", "reversal"):
+        qualified = [s for s in samples if s["strategy_scores"][strategy] >= 80]
+        strategy_horizons = {}
+        for h in HORIZONS:
+            key = str(h)
+            # Greedy non-overlap: require at least h stock trading sessions
+            # between accepted signals. Calendar days would be incorrect.
+            dates_to_indices = {d: idx for idx, d in enumerate(symbol_dates)}
+            independent = []
+            last_index = -h - 1
+            for sample in qualified:
+                index = dates_to_indices[sample["date"]]
+                if index >= last_index + h:
+                    independent.append(sample)
+                    last_index = index
+            def describe(group):
+                return {
+                    "stock": _summarize([s["outcomes"][key]["stock_return_percent"] for s in group]),
+                    "spy": _summarize([s["outcomes"][key]["spy_return_percent"] for s in group]),
+                    "excess": _summarize([s["outcomes"][key]["excess_return_percentage_points"] for s in group]),
+                    "drawdown": _summarize([s["outcomes"][key]["max_close_drawdown_percent"] for s in group]),
+                }
+            strategy_horizons[key] = {
+                "all_qualified": describe(qualified),
+                "non_overlapping": describe(independent),
+                "non_overlapping_dates": [s["date"] for s in independent],
+            }
+        strategy_analysis[strategy] = {
+            "qualified_observations": len(qualified),
+            "threshold": 80,
+            "horizons": strategy_horizons,
+        }
+
     return {
         "version": VERSION, "status": "EXPERIMENTAL_HISTORICAL_SIGNAL_STUDY",
         "symbol": symbol.upper(), "benchmark": "SPY", "read_only": True,
@@ -153,7 +191,7 @@ def run_backtest(symbol: str, bars: list[dict], spy_bars: list[dict],
         "evaluation_step": evaluation_step, "warmup_bars": warmup_bars,
         "forward_horizons_trading_days": list(HORIZONS),
         "observations": len(samples), "skipped": dict(skipped),
-        "score_buckets": summary, "samples": samples[:100],
+        "score_buckets": summary, "strategy_analysis": strategy_analysis, "samples": samples[:100],
         "sample_count_returned": min(len(samples), 100),
         "limitations": [
             "Supplied OHLCV and SPY prices are not independently verified.",
@@ -162,6 +200,8 @@ def run_backtest(symbol: str, bars: list[dict], spy_bars: list[dict],
             "No commissions, spreads, slippage, taxes, dividends, or corporate-action adjustment verification.",
             "Potential survivorship and selection bias; the input universe is one selected symbol.",
             "Overlapping forward horizons and repeated signals are statistically dependent.",
+            "Non-overlapping samples use a greedy first-signal selection for each strategy and horizon; sample sizes can be small.",
+            "Multiple strategy comparisons can create false positives; no statistical significance or out-of-sample validation is claimed.",
             "IEX volume may be partial; relative-volume signals may differ from consolidated data.",
             "Maximum drawdown uses daily closing prices only, not intraday lows.",
             "No out-of-sample testing, significance estimates, or evidence of a profitable trading edge.",
