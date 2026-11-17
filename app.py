@@ -18,6 +18,7 @@ from batch_scanner import router as batch_scanner_router
 from hybrid_strategy import router as hybrid_strategy_router
 from company_research import router as company_research_router
 from historical_research import router as historical_research_router
+from valuation_research import router as valuation_research_router
 VERSION = "0.8.0"
 PAPER_URL = "https://paper-api.alpaca.markets"
 BASE_DIR = Path(__file__).resolve().parent
@@ -67,7 +68,10 @@ def database_connection():
         raise RuntimeError("DATABASE_URL must be PostgreSQL")
     return psycopg.connect(url, sslmode="require", connect_timeout=10,
                            row_factory=dict_row, autocommit=True)
-
+    app.include_router(
+    valuation_research_router,
+    dependencies=[Depends(token_check)]
+)
 
 def initialize_database():
     # Existing v0.5 tables are maintained. v0.7 tables are migrated in Supabase.
