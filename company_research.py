@@ -1,13 +1,15 @@
+"""EDGE Apex v1.2.0 — cached SEC company research, read-only.
 
-"""EDGE Apex v0.9.2 — SEC financial data integrity, read-only.
-
-No brokerage calls, order execution, database writes or investment advice.
-SEC XBRL facts are reported figures, not independently audited by EDGE.
+Process-local bounded TTL cache of successful SEC JSON responses. No database writes.
+SEC XBRL facts are issuer-reported, not independently audited by EDGE.
 """
+import asyncio
 import datetime as dt
 import math
 import os
 import re
+import time
+from collections import OrderedDict
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query
@@ -28,6 +30,14 @@ INSTANT_CONCEPTS = {
 }
 MAX_AGE = {"quarterly": 180, "annual": 500, "instant": 180}
 
+# SEC filing information changes over time. Cache entries expire and are never
+# used as stale fallbacks when the SEC cannot be reached.
+_CACHE_TTL = {"directory": 86400, "submissions": 300, "facts": 900}
+_CACHE_LIMIT = 32
+_cache = OrderedDict()
+_locks = {}
+_locks_guard = asyncio.Lock()
+
 
 def _headers():
     agent = os.getenv("SEC_USER_AGENT", "").strip()
@@ -38,6 +48,48 @@ def _headers():
 
 
 async def _get(client, url, headers):
+    """Fetch SEC JSON, reusing successful results within their TTL.
+
+    Signature preserved for callers in other EDGE modules. Locking avoids
+    duplicate in-flight fetches of the same URL within one worker process.
+    """
+    if url == TICKERS:
+        kind = "directory"
+    elif re.fullmatch(r"https://data\.sec\.gov/submissions/CIK\d{10}\.json", url):
+        kind = "submissions"
+    elif re.fullmatch(r"https://data\.sec\.gov/api/xbrl/companyfacts/CIK\d{10}\.json", url):
+        kind = "facts"
+    else:
+        kind = None  # Do not cache unknown URLs or filing documents.
+
+    if kind is None:
+        return await _request_json(client, url, headers)
+
+    now = time.monotonic()
+    entry = _cache.get(url)
+    if entry and entry[0] > now:
+        _cache.move_to_end(url)
+        return entry[1]
+
+    async with _locks_guard:
+        lock = _locks.setdefault(url, asyncio.Lock())
+    async with lock:
+        now = time.monotonic()
+        entry = _cache.get(url)
+        if entry and entry[0] > now:
+            _cache.move_to_end(url)
+            return entry[1]
+        payload = await _request_json(client, url, headers)
+        # Store only successful JSON; failed calls must remain visible.
+        _cache[url] = (time.monotonic() + _CACHE_TTL[kind], payload)
+        _cache.move_to_end(url)
+        while len(_cache) > _CACHE_LIMIT:
+            expired_url, _ = _cache.popitem(last=False)
+            # Locks are retained to avoid races with waiting callers.
+        return payload
+
+
+async def _request_json(client, url, headers):
     try:
         response = await client.get(url, headers=headers)
     except httpx.RequestError:
@@ -104,7 +156,6 @@ def _collect(facts, names, kind):
                         continue
                 elif row.get("start"):
                     continue
-                # Reject future-dated or otherwise invalid SEC metadata.
                 if filed < end or end > dt.datetime.now(dt.timezone.utc).date():
                     continue
                 result.append({
@@ -123,7 +174,6 @@ def _collect(facts, names, kind):
 def _select(records):
     if not records:
         return None
-    # Latest period end first; newest filing next; concept priority last.
     selected = max(records, key=lambda r: (
         r["period_end"], r["filed"], -r["_priority"]))
     return {k: v for k, v in selected.items() if not k.startswith("_")}
@@ -162,35 +212,27 @@ def _quality(metrics):
             if fact["form"] == "10-Q" and kind == "annual":
                 warnings.append(f"unexpected_form:{label}")
             if fact["form"] == "10-K" and kind == "quarterly":
-                # A fourth-quarter figure can appear in an annual filing.
                 warnings.append(f"quarter_in_annual_filing:{label}")
-
-    # Compare period ends, not unlike income-statement durations.
     for kind in ("quarterly", "annual"):
         revenue = metrics["revenue"][kind]
         income = metrics["net_income"][kind]
         if revenue and income and revenue["period_end"] != income["period_end"]:
             warnings.append(f"period_mismatch:revenue_vs_net_income:{kind}")
-
     assets = metrics["total_assets"]["instant"]
     liabilities = metrics["total_liabilities"]["instant"]
     if assets and liabilities and assets["period_end"] != liabilities["period_end"]:
         warnings.append("period_mismatch:assets_vs_liabilities")
-
-    # This is an arithmetic sanity check, not an accounting audit.
     if assets and liabilities and assets["period_end"] == liabilities["period_end"]:
         if assets["value"] < 0 or liabilities["value"] < 0:
             warnings.append("negative_balance_sheet_value")
         if liabilities["value"] > assets["value"]:
             warnings.append("liabilities_exceed_assets_review")
-
     ready = not warnings
     return warnings, missing, stale, ready
 
 
 @router.get("/company")
 async def company_research(symbol: str = Query(..., min_length=1, max_length=15)):
-    """Retrieve SEC research with explicit periods and integrity warnings."""
     symbol = symbol.strip().upper()
     if not re.fullmatch(r"[A-Z0-9.-]+", symbol):
         raise HTTPException(422, "Invalid ticker symbol")
@@ -210,8 +252,6 @@ async def company_research(symbol: str = Query(..., min_length=1, max_length=15)
         raise HTTPException(502, "SEC company response malformed")
     metrics = _metrics(facts)
     warnings, missing, stale, ready = _quality(metrics)
-    # Compatibility: the former financial_facts field remains available,
-    # but quarterly and annual data are never silently mixed.
     legacy = {}
     for name, periods in metrics.items():
         if "instant" in periods:
@@ -239,19 +279,14 @@ async def company_research(symbol: str = Query(..., min_length=1, max_length=15)
         "note": "SEC-reported facts are not independently validated. Quarter and annual figures are separate. No live valuation, news, or investment recommendation."
     }
 
-# EDGE Apex v0.9.4 — Read-only fundamentals analysis endpoint.
-# Reuses the existing SEC research and registered router.
 
 from investment_scoring import evaluate_fundamentals
 
 
 @router.get("/fundamentals")
-async def fundamentals_analysis(
-    symbol: str = Query(..., min_length=1, max_length=15)
-):
+async def fundamentals_analysis(symbol: str = Query(..., min_length=1, max_length=15)):
     research = await company_research(symbol)
     analysis = evaluate_fundamentals(research)
-
     return {
         "version": "0.9.4",
         "symbol": research["symbol"],
