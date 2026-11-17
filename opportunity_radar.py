@@ -1,17 +1,26 @@
-"""EDGE Apex v1.3.0 — read-only Opportunity Radar.
+"""EDGE Apex v1.3.1 — bounded, read-only Opportunity Radar with optional AI research.
 
-Ranks the already-analyzed results of a single bounded /api/scanner/discover
-page. This is NOT a market-wide scan, investment recommendation, or AI report.
-No orders, database writes, schedules, or external calls beyond discover().
+Uses existing scanner and analyst functions directly. No orders, DB writes,
+scheduling, or trade recommendations. Router must remain token-protected in app.py.
 """
 from __future__ import annotations
 
+import asyncio
 import math
+import re
+import time
 from fastapi import APIRouter, Query
 from batch_scanner import discover
+from research_narratives import research_narrative, build_analyst_report
+from edge_ai_analyst import generate_ai_report
 
 router = APIRouter(prefix="/api/radar", tags=["opportunity-radar"])
-VERSION = "1.3.0"
+VERSION = "1.3.1"
+_SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,14}$")
+_SECTIONS = (
+    "executive_summary", "bull_thesis", "bear_thesis", "valuation_discussion",
+    "technical_discussion", "catalyst_discussion", "what_would_change_the_assessment",
+)
 
 
 def _finite_score(value):
@@ -25,7 +34,6 @@ def _finite_score(value):
 
 
 def _rank_scanner_output(scan, minimum_score=80, include_speculative=False):
-    """Pure transformation: never invents a setup or upgrades a heuristic to advice."""
     candidates = []
     exclusions = {"below_threshold": 0, "provisional_risk": 0, "invalid_score": 0}
     for item in scan.get("all_analyzed", []):
@@ -43,28 +51,21 @@ def _rank_scanner_output(scan, minimum_score=80, include_speculative=False):
             exclusions["provisional_risk"] += 1
             continue
         symbol = item.get("symbol")
-        if not isinstance(symbol, str) or not symbol:
+        if not isinstance(symbol, str) or not _SYMBOL.fullmatch(symbol):
             continue
         flags = item.get("risk_flags") or []
         strategy = item.get("best_strategy")
         candidates.append({
-            "symbol": symbol,
-            "asset_name": item.get("asset_name", ""),
+            "symbol": symbol, "asset_name": item.get("asset_name", ""),
             "exchange": item.get("exchange"),
-            "screening_status": "RESEARCH_CANDIDATE",
-            "action": "REVIEW_ONLY",
-            "signal": "WATCH_FOR_CONFIRMATION",
-            "heuristic_score": score,
-            "score_is_probability": False,
-            "best_strategy": strategy,
+            "screening_status": "RESEARCH_CANDIDATE", "action": "REVIEW_ONLY",
+            "signal": "WATCH_FOR_CONFIRMATION", "heuristic_score": score,
+            "score_is_probability": False, "best_strategy": strategy,
             "scanner_qualified": bool(item.get("qualified", False)),
-            "latest_close": item.get("latest_close"),
-            "latest_bar": item.get("latest_bar"),
+            "latest_close": item.get("latest_close"), "latest_bar": item.get("latest_bar"),
             "bars_analyzed": item.get("bars_analyzed"),
-            "risk_category": risk,
-            "risk_flags": flags,
-            "risk_assessment": "provisional",
-            "liquidity_verified": False,
+            "risk_category": risk, "risk_flags": flags,
+            "risk_assessment": "provisional", "liquidity_verified": False,
             "spread_verified": False,
             "reasons_to_review": [
                 f"Scanner heuristic score {score:g} meets screening threshold {minimum_score}.",
@@ -82,6 +83,53 @@ def _rank_scanner_output(scan, minimum_score=80, include_speculative=False):
     return candidates, exclusions
 
 
+def _safe_section(report, name):
+    section = report.get(name)
+    if not isinstance(section, dict):
+        return None
+    content = section.get("text")
+    if not isinstance(content, str):
+        return None
+    paths = section.get("evidence_paths")
+    return {"text": content[:1800], "evidence_paths": paths[:8] if isinstance(paths, list) else []}
+
+
+async def _research_one(candidate):
+    """Fail independently per symbol; do not let one issuer stop the radar."""
+    symbol = candidate["symbol"]
+    started = time.perf_counter()
+    try:
+        # Same internal composition as /api/research/analyst/ai, avoiding a
+        # self-HTTP call and avoiding duplicated SEC/valuation retrieval.
+        snapshot = await research_narrative(symbol=symbol)
+        baseline = build_analyst_report(snapshot)
+        ai = await generate_ai_report(baseline)
+        if not isinstance(ai, dict):
+            raise ValueError("Invalid AI report structure")
+        # Provider output remains explicitly unverified; never promote to a
+        # buy/sell/hold signal regardless of AI-generated wording.
+        report = {key: _safe_section(ai, key) for key in _SECTIONS}
+        return {
+            "symbol": symbol,
+            "status": "GENERATED_UNVERIFIED" if ai.get("ai_model_used") is True else "DETERMINISTIC_FALLBACK",
+            "ai_model_used": ai.get("ai_model_used") is True,
+            "provider": ai.get("provider"),
+            "model": ai.get("model"),
+            "report_status": ai.get("status"),
+            "sections": report,
+            "evidence_quality": baseline.get("evidence_quality"),
+            "research_decision": "WAIT_FOR_RESEARCH",
+            "recommendation_eligible": False,
+            "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
+        }
+    except Exception:
+        # Avoid leaking provider errors, API keys or untrusted filing text.
+        return {"symbol": symbol, "status": "RESEARCH_UNAVAILABLE",
+                "ai_model_used": False, "recommendation_eligible": False,
+                "research_decision": "WAIT_FOR_RESEARCH",
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
+
+
 @router.get("/opportunities")
 async def opportunities(
     universe_offset: int = Query(0, ge=0),
@@ -89,23 +137,25 @@ async def opportunities(
     candidates: int = Query(10, ge=1, le=10),
     minimum_score: int = Query(80, ge=80, le=100),
     include_speculative: bool = Query(False),
+    analyze_with_ai: bool = Query(False, description="Run research on up to 3 top candidates"),
+    ai_limit: int = Query(1, ge=1, le=3),
 ):
-    """Screen one alphabetical universe slice; rank only scanned candidates."""
+    """Screen one bounded alphabetical slice; optionally research top candidates."""
     scan = await discover(
-        universe_offset=universe_offset,
-        universe_limit=universe_limit,
-        candidates=candidates,
-        minimum_score=minimum_score,
+        universe_offset=universe_offset, universe_limit=universe_limit,
+        candidates=candidates, minimum_score=minimum_score,
     )
     ranked, exclusions = _rank_scanner_output(scan, minimum_score, include_speculative)
+    research = []
+    if analyze_with_ai and ranked:
+        # Sequential calls cap simultaneous SEC/LLM pressure and avoid
+        # overloading the existing provider rate limits.
+        for candidate in ranked[:ai_limit]:
+            research.append(await _research_one(candidate))
     return {
-        "version": VERSION,
-        "status": "EXPERIMENTAL_SCREENING_ONLY",
-        "read_only": True,
-        "trading_enabled": False,
-        "autopilot_enabled": False,
-        "recommendation_eligible": False,
-        "market": "us_equity",
+        "version": VERSION, "status": "EXPERIMENTAL_SCREENING_AND_UNVERIFIED_RESEARCH",
+        "read_only": True, "trading_enabled": False, "autopilot_enabled": False,
+        "recommendation_eligible": False, "market": "us_equity",
         "source": "batch_scanner.discover",
         "discovery_method": scan.get("discovery_method"),
         "universe_offset": scan.get("universe_offset"),
@@ -121,14 +171,17 @@ async def opportunities(
         "scan_failures": scan.get("failures", []),
         "minimum_heuristic_score": minimum_score,
         "include_speculative": include_speculative,
-        "ranked_count": len(ranked),
-        "ranked_opportunities": ranked,
+        "ranked_count": len(ranked), "ranked_opportunities": ranked,
         "exclusions": exclusions,
+        "ai_research_requested": analyze_with_ai,
+        "ai_research_limit": ai_limit if analyze_with_ai else 0,
+        "ai_research_count": len(research), "ai_research": research,
         "coverage_note": (
             "Only the requested alphabetical universe page is considered; "
             "up to 10 highest IEX-snapshot-activity symbols are technically scanned. "
             "An empty result does not mean the market has no opportunities. "
-            "Scores are unvalidated heuristics, not probabilities or buy/sell signals."
+            "Scores are unvalidated heuristics, not probabilities or buy/sell signals. "
+            "AI analysis is unverified and must not be treated as an investment recommendation."
         ),
-        "next_step": "Manually review candidates with /api/research/analyst/ai?symbol=SYMBOL; AI reports remain unverified.",
+        "next_step": "Review AI research evidence and independently verify claims before considering any investment decision.",
     }
