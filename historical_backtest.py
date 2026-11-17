@@ -7,17 +7,18 @@ close-to-close forward outcomes, NOT executable trading performance.
 from __future__ import annotations
 
 import math
+import asyncio
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from technical_analysis import analyze_bars
 from opportunity_scoring import score_opportunities
 
 router = APIRouter(prefix="/api/backtest", tags=["historical-backtest"])
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 HORIZONS = (5, 10, 20, 60)
 
 
@@ -178,3 +179,50 @@ async def historical_signal_study(request: BacktestRequest):
         [r.model_dump() for r in request.spy_bars],
         request.warmup_bars, request.evaluation_step,
     )
+
+
+@router.get("/study/market")
+async def historical_market_study(
+    symbol: str = Query(..., min_length=1, max_length=15, pattern=r"^[A-Za-z0-9.\-]+$"),
+    evaluation_step: int = Query(5, ge=1, le=20),
+    warmup_bars: int = Query(100, ge=51, le=200),
+):
+    """Fetch bounded Alpaca IEX daily candles; study historical signals only."""
+    from market_data import bars as fetch_bars
+
+    symbol = symbol.upper()
+    if symbol == "SPY":
+        raise HTTPException(422, "Choose a symbol other than benchmark SPY")
+
+    # The existing market_data.bars implementation enforces eligibility,
+    # credentials, a 540-calendar-day window, and a 500-bar upper bound.
+    stock, spy = await asyncio.gather(
+        fetch_bars(symbol=symbol, timeframe="1Day", limit=500, end=None),
+        fetch_bars(symbol="SPY", timeframe="1Day", limit=500, end=None),
+    )
+    if stock.get("next_page_token") or spy.get("next_page_token"):
+        raise HTTPException(503, "Historical provider returned incomplete pages; study refused")
+    if stock.get("feed") != "iex" or spy.get("feed") != "iex":
+        raise HTTPException(502, "Unexpected market-data feed")
+    if stock.get("adjustment") != "raw" or spy.get("adjustment") != "raw":
+        raise HTTPException(502, "Unexpected price adjustment")
+    candles, benchmark = stock["bars"], spy["bars"]
+    if len(candles) < warmup_bars + max(HORIZONS):
+        raise HTTPException(422, "Not enough historical stock candles for warmup and 60-day outcomes")
+    if len(benchmark) < warmup_bars + max(HORIZONS):
+        raise HTTPException(422, "Not enough historical SPY candles")
+
+    result = run_backtest(symbol, candles, benchmark, warmup_bars, evaluation_step)
+    result["source"] = "ALPACA_IEX_DAILY_RAW_UNVERIFIED"
+    result["market_data"] = {
+        "provider": "alpaca", "feed": "iex", "adjustment": "raw",
+        "stock_bars": len(candles), "spy_bars": len(benchmark),
+        "stock_first_bar": stock.get("first_bar"),
+        "stock_latest_bar": stock.get("latest_bar"),
+        "spy_first_bar": spy.get("first_bar"),
+        "spy_latest_bar": spy.get("latest_bar"),
+        "provider_window_start": stock.get("window_start"),
+        "provider_window_end": stock.get("window_end"),
+    }
+    result["limitations"].insert(0, "Alpaca IEX data is partial-market and unadjusted; splits and dividends can distort historical returns and scores.")
+    return result
