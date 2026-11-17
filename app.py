@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from market_data import router as market_data_router
 from batch_scanner import router as batch_scanner_router
 from hybrid_strategy import router as hybrid_strategy_router
+from company_research import router as company_research_router
 VERSION = "0.8.0"
 PAPER_URL = "https://paper-api.alpaca.markets"
 BASE_DIR = Path(__file__).resolve().parent
@@ -50,6 +51,10 @@ app.include_router(
 )
 app.include_router(
     hybrid_strategy_router,
+    dependencies=[Depends(token_check)]
+)
+app.include_router(
+    company_research_router,
     dependencies=[Depends(token_check)]
 )
 def database_connection():
