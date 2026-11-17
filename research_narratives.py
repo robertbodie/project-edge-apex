@@ -489,3 +489,13 @@ async def edge_analyst(symbol: str = Query(..., min_length=1, max_length=15)):
     """First Stage 2 endpoint. Reuses one existing narrative request internally."""
     snapshot = await research_narrative(symbol=symbol)
     return build_analyst_report(snapshot)
+
+# --- EDGE Apex v1.1: optional generative research analyst ---
+from edge_ai_analyst import generate_ai_report
+
+@router.get('/analyst/ai', tags=['edge-ai-analyst'])
+async def edge_ai_analyst(symbol: str = Query(..., min_length=1, max_length=15)):
+    """Read-only generative research, based on the existing deterministic report."""
+    snapshot = await research_narrative(symbol=symbol)
+    baseline = build_analyst_report(snapshot)
+    return await generate_ai_report(baseline)
