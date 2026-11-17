@@ -1,4 +1,4 @@
-"""EDGE Apex v1.4.7: bounded read-only stock discovery with quality filters.
+"""EDGE Apex v1.4.8: stratified bounded read-only stock discovery with quality filters.
 
 Heuristic research only; no orders, persistence, or predictive-performance claims.
 """
@@ -14,10 +14,11 @@ from breakout_radar import _rank_key, STAGE_ORDER
 from market_data import market_universe, bars as fetch_bars
 
 router = APIRouter(prefix="/api/breakout", tags=["breakout-discovery"])
-VERSION = "1.4.7"
+VERSION = "1.4.8"
 MAX_SCAN = 24
 MAX_CONCURRENT = 3
 PAGE_SIZE = 100
+MAX_DIRECTORY_PAGES = 4
 MIN_PRICE = 5.0
 MIN_AVG_DAILY_VOLUME = 200_000
 MIN_BARS = 75
@@ -64,26 +65,69 @@ async def discover_breakouts(
     offset: int = Query(0, ge=0),
     include_no_setup: bool = Query(False),
 ):
-    """Evaluate up to `limit` conventional-looking symbols from one 100-asset page.
+    """Sample up to four separated alphabetical pages; inspect at most `limit` symbols.
 
-    Offset refers to the raw alphabetical asset directory, not a liquidity-ranked
-    universe. Use next_offset to advance by 100 assets; pages never overlap.
+    offset selects the starting alphabetical page. Other pages are spaced
+    deterministically through the remaining directory; not liquidity ranked.
     """
-    directory = await market_universe(limit=PAGE_SIZE, offset=offset)
-    assets = directory.get("assets") or []
-    if not isinstance(assets, list):
-        raise HTTPException(502, "Invalid market universe response")
+    first = await market_universe(limit=PAGE_SIZE, offset=offset)
+    total = first.get("total_eligible")
+    if not isinstance(total, int) or total < 0:
+        raise HTTPException(502, "Invalid universe size")
+    if offset >= total and total:
+        raise HTTPException(422, "Offset exceeds eligible universe")
+    # The underlying universe function refetches Alpaca's full directory per
+    # page. Limit directory requests to four to avoid expensive repeated calls.
+    available_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+    page_count = min(MAX_DIRECTORY_PAGES, available_pages)
+    first_page = offset // PAGE_SIZE
+    stride = max(1, available_pages // page_count)
+    page_numbers = [(first_page + i * stride) % available_pages for i in range(page_count)]
+    page_offsets = list(dict.fromkeys([offset] + [n * PAGE_SIZE for n in page_numbers[1:]]))
+    directory_pages = [first]
+    for page_offset in page_offsets[1:]:
+        directory_pages.append(await market_universe(limit=PAGE_SIZE, offset=page_offset))
+
     rejected = []
+    eligible_by_page = []
+    records_examined = 0
+    for page in directory_pages:
+        assets = page.get("assets")
+        if not isinstance(assets, list):
+            raise HTTPException(502, "Invalid market universe response")
+        records_examined += len(assets)
+        eligible = []
+        for asset in assets:
+            if not isinstance(asset, dict):
+                rejected.append({"symbol": None, "reason": "invalid_asset_record"})
+                continue
+            reason = symbol_rejection(asset)
+            if reason:
+                rejected.append({"symbol": asset.get("symbol"), "reason": reason})
+            else:
+                eligible.append(asset["symbol"])
+        eligible_by_page.append(eligible)
+
+    # Round-robin across sampled directory sections, avoiding repeated symbols.
     selected = []
-    for asset in assets:
-        if not isinstance(asset, dict):
-            rejected.append({"symbol": None, "reason": "invalid_asset_record"})
-            continue
-        reason = symbol_rejection(asset)
-        if reason:
-            rejected.append({"symbol": asset.get("symbol"), "reason": reason})
-        elif len(selected) < limit:
-            selected.append(asset["symbol"])
+    seen = set()
+    positions = [0] * len(eligible_by_page)
+    while len(selected) < limit:
+        progressed = False
+        for i, candidates in enumerate(eligible_by_page):
+            if positions[i] >= len(candidates):
+                continue
+            symbol = candidates[positions[i]]
+            positions[i] += 1
+            progressed = True
+            if symbol not in seen:
+                seen.add(symbol)
+                selected.append(symbol)
+            if len(selected) >= limit:
+                break
+        if not progressed:
+            break
+    eligible_unselected = sum(map(len, eligible_by_page)) - len(selected)
     semaphore = asyncio.Semaphore(MAX_CONCURRENT)
 
     async def inspect(symbol: str):
@@ -125,8 +169,12 @@ async def discover_breakouts(
         "offset": offset,
         "limit": limit,
         "universe_page_size": PAGE_SIZE,
+        "directory_pages_sampled": len(directory_pages),
+        "sampled_page_offsets": page_offsets,
+        "eligible_not_selected_count": eligible_unselected,
+        "directory_records_unexamined_estimate": max(0, total - records_examined),
         "next_offset": directory.get("next_offset"),
-        "directory_records_examined": len(assets),
+        "directory_records_examined": records_examined,
         "selected_count": len(selected),
         "analyzed_count": len(assessed),
         "rejected_count": len(rejected),
@@ -138,12 +186,12 @@ async def discover_breakouts(
         "stage_counts": {stage: sum(a["stage"] == stage for a in assessed) for stage in STAGE_ORDER},
         "ranked_candidates": ranked,
         "filters": {"minimum_price_usd": MIN_PRICE, "minimum_20_day_average_volume": MIN_AVG_DAILY_VOLUME,
-                    "minimum_daily_bars": MIN_BARS, "max_market_data_requests": MAX_SCAN},
+                    "minimum_daily_bars": MIN_BARS, "max_market_data_requests": MAX_SCAN, "max_directory_pages": MAX_DIRECTORY_PAGES},
         "ranking_method": "stage_priority_then_conditions_then_distance_v1",
-        "coverage_note": "One alphabetical directory page examined, at most limit selected for market data; not a full-market or liquidity-ranked scan.",
+        "coverage_note": "Up to four separated alphabetical pages sampled; round-robin selection, at most limit market-data requests. Not a full-market or liquidity-ranked scan.",
         "limitations": [
             "Heuristic classifications have not demonstrated predictive value.",
-            "Alphabetical selection can miss liquid stocks; the ticker/name filter is imperfect.",
+            "Stratified alphabetical sampling can still miss liquid stocks; the ticker/name filter is imperfect.",
             "IEX volume is partial-market; volume thresholds are feed-dependent.",
             "Raw unadjusted prices may contain corporate-action distortions.",
             "No intraday monitoring, notifications, execution, or persistence.",
