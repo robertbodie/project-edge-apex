@@ -13,7 +13,8 @@ import httpx
 from fastapi import APIRouter, HTTPException
 
 router = APIRouter(prefix="/api/crypto", tags=["crypto-research"])
-PAIRS = ("BTC-USD", "ETH-USD", "SOL-USD")
+PAIRS = ("BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "ADA-USD", "AVAX-USD", "LINK-USD", "DOGE-USD", "LTC-USD", "BCH-USD")
+MAX_CONCURRENT_REQUESTS = 4
 GRANULARITY = 3600
 MAX_CANDLE_AGE_HOURS = 3
 log = logging.getLogger("edge-apex.crypto-research")
@@ -92,19 +93,35 @@ def indicators(raw, now=None):
     }
 
 
+def rank_assets(results):
+    """Sort analyzed assets by descriptive condition coverage; ties share rank."""
+    ranked = sorted(results, key=lambda x: (
+        x["status"] != "analyzed", -x.get("conditions_met", 0), x["pair"]
+    ))
+    for item in ranked:
+        if item["status"] == "analyzed":
+            item["rank"] = 1 + sum(
+                other["status"] == "analyzed" and other["conditions_met"] > item["conditions_met"]
+                for other in ranked
+            )
+    return ranked
+
+
 @router.get("/scan")
 async def scan():
-    """Fetch public hourly candles and return transparent, non-predictive metrics."""
+    """Fetch bounded public hourly candles and return ranked descriptive metrics."""
     now = dt.datetime.now(dt.timezone.utc)
+    limiter = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
     async with httpx.AsyncClient(timeout=15.0, headers={
         "Accept": "application/json", "User-Agent": "EDGE-Apex-Research/0.4"
     }) as client:
         async def one(pair):
             try:
-                response = await client.get(
-                    "https://api.exchange.coinbase.com/products/" + pair + "/candles",
-                    params={"granularity": GRANULARITY},
-                )
+                async with limiter:
+                    response = await client.get(
+                        "https://api.exchange.coinbase.com/products/" + pair + "/candles",
+                        params={"granularity": GRANULARITY},
+                    )
                 response.raise_for_status()
                 result = indicators(response.json(), now=now)
                 return {"pair": pair, "status": "analyzed", **result}
@@ -113,6 +130,7 @@ async def scan():
                 return {"pair": pair, "status": "unavailable", "reason": "Insufficient, stale, or unavailable market data"}
         results = await asyncio.gather(*(one(pair) for pair in PAIRS))
     analyzed = sum(x["status"] == "analyzed" for x in results)
+    results = rank_assets(results)
     if analyzed == 0:
         raise HTTPException(503, "No valid recent crypto candle data available")
     return {
@@ -121,6 +139,8 @@ async def scan():
         "retrieved_at": now.isoformat(),
         "timeframe": "1h",
         "analyzed_count": analyzed,
+        "requested_count": len(PAIRS),
+        "ranking_basis": "Number of five descriptive conditions met; ties share rank. Not a trading performance ranking.",
         "unavailable_count": len(results) - analyzed,
         "assets": results,
         "read_only": True,
