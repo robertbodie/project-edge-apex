@@ -1,7 +1,7 @@
 name: Crypto research regression tests
 on:
   push:
-    branches: [main, feature/research-analyst-v0-9]
+    branches: [main, feature/research-reliability-v1-0]
   pull_request:
     branches: [main]
 permissions:

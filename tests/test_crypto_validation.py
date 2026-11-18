@@ -41,6 +41,37 @@ class ValidationTests(unittest.TestCase):
             self.assertTrue(all(end - start <= 250 * 3600 for start, end in windows))
             self.assertTrue(all(a[1] == b[0] for a, b in zip(windows, windows[1:])))
 
+    def test_extended_history_rejects_missing_provider_page(self):
+        import asyncio
+        class Response:
+            def raise_for_status(self):
+                pass
+            def json(self):
+                return []
+        class Client:
+            async def get(self, url, params):
+                return Response()
+        with self.assertRaisesRegex(ValueError, "Incomplete requested"):
+            asyncio.run(fetch_extended_history(Client(), "BTC-USD", NOW, 7))
+
+    def test_extended_history_rejects_conflicting_duplicates(self):
+        import asyncio
+        sample = bars(n=168)
+        class Response:
+            def raise_for_status(self):
+                pass
+            def json(self):
+                return [sample[0], [sample[0][0], *sample[0][1:5], 999]] + sample[1:]
+        class Client:
+            async def get(self, url, params):
+                return Response()
+        with self.assertRaisesRegex(ValueError, "Conflicting duplicate"):
+            asyncio.run(fetch_extended_history(Client(), "BTC-USD", NOW, 7))
+
+    def test_extended_evidence_status_preserved_by_backtest(self):
+        result = backtest(bars(step=0), NOW)
+        self.assertEqual(result["evidence_status"], "insufficient_trades")
+
     def test_history_windows_reject_invalid_duration(self):
         with self.assertRaises(ValueError):
             history_windows(NOW, 60)
