@@ -252,9 +252,16 @@ async def fetch_extended_history(client, pair, now, days=EXTENDED_DAYS):
                 timestamp = float(bar[0])
             except (ValueError, TypeError, OverflowError):
                 continue
-            if math.isfinite(timestamp) and start <= timestamp < end:
-                merged[int(timestamp)] = bar
-    # No candle interpolation. validate_candles will reject missing hours.
+            if math.isfinite(timestamp) and int(timestamp) == timestamp and int(timestamp) % GRANULARITY == 0 and start <= timestamp < end:
+                key = int(timestamp)
+                if key in merged and merged[key] != bar:
+                    raise ValueError("Conflicting duplicate candle")
+                merged[key] = bar
+    # Enforce full requested coverage; do not silently accept truncated pages.
+    expected = sum((end - start) // GRANULARITY for start, end in windows)
+    if len(merged) != expected:
+        raise ValueError("Incomplete requested historical window")
+    # No candle interpolation or duplicate overwriting.
     return [merged[key] for key in sorted(merged)]
 
 
@@ -283,7 +290,6 @@ async def validate_extended(
         "read_only": True,
         "trading_enabled": False,
         "autopilot_enabled": False,
-        "evidence_status": "exploratory_only",
         "conclusion": "A longer in-sample history is not independent out-of-sample validation.",
         **result,
     }
