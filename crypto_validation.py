@@ -1,0 +1,152 @@
+"""Exploratory, read-only crypto signal validation on completed hourly candles.
+
+No lookahead: score only bars through signal close; enter next bar OPEN;
+exit after 12 hours at the next bar OPEN. Fees/slippage are modeled both ways.
+This is a small overlapping market-history sample, not proof of a trading edge.
+"""
+import asyncio
+import datetime as dt
+import logging
+import math
+import statistics
+
+import httpx
+from fastapi import APIRouter, HTTPException
+
+from crypto_research import GRANULARITY, PAIRS, indicators
+
+router = APIRouter(prefix="/api/crypto", tags=["crypto-validation"])
+log = logging.getLogger("edge-apex.crypto-validation")
+FEE_BPS_PER_SIDE = 20
+SLIPPAGE_BPS_PER_SIDE = 10
+HOLD_BARS = 12
+MIN_HISTORY = 100
+SIGNAL_THRESHOLD = 3
+MAX_CONCURRENT = 3
+
+
+def validate_candles(raw, now):
+    if not isinstance(raw, list):
+        raise ValueError("Invalid candles")
+    parsed = {}
+    for item in raw:
+        if not isinstance(item, list) or len(item) < 6:
+            continue
+        try:
+            values = [float(v) for v in item[:6]]
+        except (TypeError, ValueError, OverflowError):
+            continue
+        ts, low, high, opened, close, volume = values
+        if not all(math.isfinite(v) for v in values):
+            continue
+        if ts < now.timestamp() - 14 * 86400 or ts > now.timestamp():
+            continue
+        if low <= 0 or high < low or opened <= 0 or close <= 0 or volume < 0:
+            continue
+        if not (low <= opened <= high and low <= close <= high):
+            continue
+        if int(ts) != ts or int(ts) % GRANULARITY != 0:
+            continue
+        if ts + GRANULARITY <= now.timestamp():
+            parsed[int(ts)] = [int(ts), low, high, opened, close, volume]
+    ordered = [parsed[t] for t in sorted(parsed)]
+    if len(ordered) < MIN_HISTORY:
+        raise ValueError("Insufficient completed candle history")
+    if any(b[0] - a[0] != GRANULARITY for a, b in zip(ordered, ordered[1:])):
+        raise ValueError("Incomplete hourly history")
+    if now.timestamp() - (ordered[-1][0] + GRANULARITY) > 3 * GRANULARITY:
+        raise ValueError("Stale historical candles")
+    return ordered
+
+
+def backtest(raw, now=None):
+    now = now or dt.datetime.now(dt.timezone.utc)
+    bars = validate_candles(raw, now)
+    trades = []
+    cursor = 50
+    # Signal on completed candle i; enter at i+1 OPEN, exit at i+1+HOLD_BARS OPEN.
+    # Only completed candles are used, even for the exit price.
+    while cursor + HOLD_BARS + 1 < len(bars):
+        signal_end = cursor
+        signal_now = dt.datetime.fromtimestamp(bars[signal_end][0] + GRANULARITY, dt.timezone.utc)
+        features = indicators(bars[:signal_end + 1], now=signal_now)
+        if features["conditions_met"] >= SIGNAL_THRESHOLD:
+            entry_i = signal_end + 1
+            exit_i = entry_i + HOLD_BARS
+            entry = bars[entry_i][3]
+            exit_price = bars[exit_i][3]
+            gross = (exit_price / entry - 1) * 100
+            cost = (FEE_BPS_PER_SIDE + SLIPPAGE_BPS_PER_SIDE) * 2 / 100
+            net = ((exit_price * (1 - (FEE_BPS_PER_SIDE + SLIPPAGE_BPS_PER_SIDE) / 10000)) /
+                   (entry * (1 + (FEE_BPS_PER_SIDE + SLIPPAGE_BPS_PER_SIDE) / 10000)) - 1) * 100
+            trades.append({
+                "signal_time": signal_now.isoformat(),
+                "entry_time": dt.datetime.fromtimestamp(bars[entry_i][0], dt.timezone.utc).isoformat(),
+                "exit_time": dt.datetime.fromtimestamp(bars[exit_i][0], dt.timezone.utc).isoformat(),
+                "conditions_met": features["conditions_met"],
+                "gross_return_pct": round(gross, 4),
+                "net_return_pct": round(net, 4),
+            })
+            cursor = exit_i
+        else:
+            cursor += 1
+    returns = [t["net_return_pct"] for t in trades]
+    # Buy-and-hold across identical observation window, with the same round-trip costs.
+    start = bars[51][3]
+    end = bars[-1][4]
+    rate = (FEE_BPS_PER_SIDE + SLIPPAGE_BPS_PER_SIDE) / 10000
+    hold_net = ((end * (1 - rate)) / (start * (1 + rate)) - 1) * 100
+    return {
+        "history_bars": len(bars),
+        "first_candle": dt.datetime.fromtimestamp(bars[0][0], dt.timezone.utc).isoformat(),
+        "last_candle": dt.datetime.fromtimestamp(bars[-1][0], dt.timezone.utc).isoformat(),
+        "signal_threshold": SIGNAL_THRESHOLD,
+        "holding_hours": HOLD_BARS,
+        "fee_bps_per_side": FEE_BPS_PER_SIDE,
+        "slippage_bps_per_side": SLIPPAGE_BPS_PER_SIDE,
+        "trade_count": len(trades),
+        "win_rate_pct": round(100 * sum(x > 0 for x in returns) / len(returns), 2) if returns else None,
+        "mean_trade_net_pct": round(statistics.mean(returns), 4) if returns else None,
+        "median_trade_net_pct": round(statistics.median(returns), 4) if returns else None,
+        "compounded_trade_net_pct": round((math.prod(1 + x / 100 for x in returns) - 1) * 100, 4) if returns else None,
+        "buy_hold_net_pct": round(hold_net, 4),
+        "trades": trades,
+        "limitations": "Exploratory ~300-hour maximum public sample; no out-of-sample holdout, funding, spread dynamics, liquidity capacity, or statistical significance. Strategy is not validated. Buy-and-hold uses a different exposure window.",
+    }
+
+
+@router.get("/validate")
+async def validate():
+    now = dt.datetime.now(dt.timezone.utc)
+    limiter = asyncio.Semaphore(MAX_CONCURRENT)
+    async with httpx.AsyncClient(timeout=18.0, headers={
+        "Accept": "application/json", "User-Agent": "EDGE-Apex-Research/0.6"
+    }) as client:
+        async def one(pair):
+            try:
+                async with limiter:
+                    response = await client.get(
+                        "https://api.exchange.coinbase.com/products/" + pair + "/candles",
+                        params={"granularity": GRANULARITY},
+                    )
+                response.raise_for_status()
+                return {"pair": pair, "status": "analyzed", **backtest(response.json(), now)}
+            except (httpx.HTTPError, ValueError, TypeError, OverflowError) as exc:
+                log.warning("Crypto validation unavailable for %s: %s", pair, type(exc).__name__)
+                return {"pair": pair, "status": "unavailable", "reason": "Missing, stale, or invalid historical candles"}
+        results = await asyncio.gather(*(one(pair) for pair in PAIRS))
+    analyzed = sum(x["status"] == "analyzed" for x in results)
+    if analyzed == 0:
+        raise HTTPException(503, "No valid recent historical data available")
+    return {
+        "retrieved_at": now.isoformat(),
+        "provider": "Coinbase Exchange public API",
+        "source": "public_hourly_candles_not_portfolio",
+        "read_only": True,
+        "trading_enabled": False,
+        "autopilot_enabled": False,
+        "analyzed_count": analyzed,
+        "requested_count": len(PAIRS),
+        "assets": results,
+        "conclusion": "Exploratory historical diagnostics only; no validated predictive or trading edge.",
+    }
