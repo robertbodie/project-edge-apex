@@ -1,6 +1,6 @@
 """Token-protected, read-only generative research conversation.
 
-OpenAI API credentials stay server-side. No order or account tools are exposed.
+Groq API credentials stay server-side. No order or account tools are exposed.
 """
 import os
 import logging
@@ -52,15 +52,15 @@ def compact_research(items):
 
 @router.get("/status")
 def status():
-    return {"generative_ai_available": bool(os.getenv("OPENAI_API_KEY", "").strip()),
-            "provider": "OpenAI", "trading_enabled": False}
+    return {"generative_ai_available": bool(os.getenv("GROQ_API_KEY", "").strip()),
+            "provider": "Groq", "trading_enabled": False}
 
 @router.post("/chat")
 async def chat(request: ChatRequest):
-    key = os.getenv("OPENAI_API_KEY", "").strip()
+    key = os.getenv("GROQ_API_KEY", "").strip()
     if not key:
-        raise HTTPException(503, "Generative AI is not configured yet. Add OPENAI_API_KEY on the server.")
-    model = os.getenv("APEX_OPENAI_MODEL", "gpt-4.1-mini").strip()
+        raise HTTPException(503, "Generative AI is not configured yet. Add GROQ_API_KEY on the server.")
+    model = os.getenv("APEX_GROQ_MODEL", "llama-3.3-70b-versatile").strip()
     if not model or len(model) > 80:
         raise HTTPException(503, "AI model configuration is invalid")
     # Research is client-supplied context and must not be presented as independently verified.
@@ -75,7 +75,7 @@ async def chat(request: ChatRequest):
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
-                "https://api.openai.com/v1/chat/completions",
+                "https://api.groq.com/openai/v1/chat/completions",
                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
                 json={"model": model, "messages": messages, "max_completion_tokens": 450},
             )
