@@ -80,8 +80,20 @@ async def chat(request: ChatRequest):
                 json={"model": model, "messages": messages, "max_completion_tokens": 450},
             )
         if response.status_code != 200:
-            log.warning("Apex AI provider returned HTTP %s", response.status_code)
-            raise HTTPException(502, "AI provider unavailable. Try again later.")
+            # Only surface generic, actionable categories. Never expose upstream
+            # response bodies, authorization headers, or secrets to the client.
+            log.warning("Apex Groq provider returned HTTP %s", response.status_code)
+            messages = {
+                400: "Groq rejected the request. Check APEX_GROQ_MODEL and model compatibility.",
+                401: "Groq rejected the API key. Check GROQ_API_KEY in Render.",
+                403: "Groq denied access. Check key permissions or project restrictions.",
+                404: "Groq model unavailable. Check APEX_GROQ_MODEL in Render.",
+                413: "Groq request too large. Try a shorter conversation.",
+                422: "Groq rejected the model parameters. Check the configured model.",
+                429: "Groq rate limit or quota reached. Wait and retry or check Groq usage.",
+            }
+            detail = messages.get(response.status_code, "Groq service unavailable. Try again later.")
+            raise HTTPException(503 if response.status_code in (401, 403, 404, 429) else 502, detail)
         payload = response.json()
         answer = payload["choices"][0]["message"]["content"]
         if not isinstance(answer, str) or not answer.strip():
@@ -90,6 +102,9 @@ async def chat(request: ChatRequest):
                 "research_context": "client_supplied_unverified" if context else "none"}
     except HTTPException:
         raise
+    except httpx.TimeoutException:
+        log.warning("Groq request timed out")
+        raise HTTPException(504, "Groq timed out. Try again.")
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
         log.exception("Apex AI response failed")
         raise HTTPException(502, "AI response unavailable. Try again later.")
