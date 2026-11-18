@@ -9,6 +9,7 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from crypto_research import scan as crypto_scan
+from crypto_technical import technical as crypto_technical
 
 router = APIRouter(prefix="/api/apex", tags=["apex-assistant"])
 log = logging.getLogger("edge-apex.assistant")
@@ -115,6 +116,69 @@ CRYPTO_QUESTION = re.compile(
 )
 
 
+TECHNICAL_QUESTION = re.compile(
+    r"\\b(technical|indicator|indicators|macd|ema|moving average|atr|rsi|"
+    r"chart|trend|analy[sz]e|analysis)\\b", re.IGNORECASE
+)
+PAIR_ALIASES = {
+    "BTC-USD": ("btc", "bitcoin"),
+    "ETH-USD": ("eth", "ethereum"),
+    "SOL-USD": ("sol", "solana"),
+    "XRP-USD": ("xrp", "ripple"),
+    "ADA-USD": ("ada", "cardano"),
+}
+
+
+def requested_technical_pair(question):
+    """Require explicit supported asset and technical intent."""
+    if not TECHNICAL_QUESTION.search(question):
+        return None
+    for pair, names in PAIR_ALIASES.items():
+        if any(re.search(r"\\b" + re.escape(name) + r"\\b", question, re.IGNORECASE)
+               for name in names):
+            return pair
+    return None
+
+
+def compact_technical(payload):
+    """Allowlist calculated values, never pass arbitrary provider/user text."""
+    fields = ("latest_close", "sma20", "sma50", "rsi14", "atr14",
+              "atr_percent", "relative_volume", "momentum_20_percent",
+              "ema12", "ema26")
+    indicators = payload.get("indicators", {})
+    if not isinstance(indicators, dict):
+        raise ValueError("Invalid technical payload")
+    clean = {k: v for k in fields
+             if type(v := indicators.get(k)) in (int, float)
+             and __import__("math").isfinite(v)}
+    macd = indicators.get("macd_12_26_9")
+    if isinstance(macd, dict):
+        clean["macd_12_26_9"] = {
+            k: v for k in ("macd", "signal", "histogram")
+            if type(v := macd.get(k)) in (int, float)
+            and __import__("math").isfinite(v)
+        }
+    for key in ("ema_trend",):
+        if indicators.get(key) in ("bullish", "bearish", "mixed"):
+            clean[key] = indicators[key]
+    return {"pair": payload["pair"], "provider": "Coinbase Exchange public API",
+            "timeframe": "1h", "retrieved_at": payload["retrieved_at"],
+            "last_complete_candle": payload["last_complete_candle"],
+            "indicators": clean}
+
+
+async def get_verified_technical(question):
+    pair = requested_technical_pair(question)
+    if pair is None:
+        return None, "not_requested"
+    try:
+        data = await crypto_technical(pair=pair)
+        return compact_technical(data), "server_verified"
+    except (HTTPException, httpx.HTTPError, ValueError, TypeError, KeyError):
+        log.warning("Verified technical research unavailable for Apex chat")
+        return None, "unavailable"
+
+
 async def get_verified_research(question):
     """Use the server's own Coinbase scanner, never trust browser-supplied quotes."""
     if not CRYPTO_QUESTION.search(question):
@@ -146,11 +210,16 @@ async def chat(request: ChatRequest):
     # Never forward browser-supplied market numbers to the model as facts.
     import json
     snapshot, research_status = await get_verified_research(request.message)
+    technical_snapshot, technical_status = await get_verified_technical(request.message)
     messages = [{"role": "system", "content": SYSTEM}]
     if snapshot:
         messages.append({"role": "system", "content": "Server-fetched Coinbase Exchange hourly market observations (not trade signals): " + json.dumps(snapshot)})
     elif research_status == "unavailable":
         messages.append({"role": "system", "content": "Current Coinbase research retrieval failed. Do not infer current prices or market conditions."})
+    if technical_snapshot:
+        messages.append({"role": "system", "content": "Server-calculated technical indicators from completed Coinbase hourly candles (descriptive, not trading signals): " + json.dumps(technical_snapshot)})
+    elif technical_status == "unavailable":
+        messages.append({"role": "system", "content": "Current technical indicator retrieval failed. Do not invent indicator values."})
     for turn in request.history[-8:]:
         messages.append({"role": turn.role, "content": turn.content})
     messages.append({"role": "user", "content": request.message})
@@ -184,7 +253,9 @@ async def chat(request: ChatRequest):
         return {"answer": answer[:4000], "generative": True, "trading_enabled": False,
                 "model": selected_model,
                 "research_context": research_status,
-                "research_retrieved_at": snapshot["retrieved_at"] if snapshot else None}
+                "research_retrieved_at": snapshot["retrieved_at"] if snapshot else None,
+                "technical_context": technical_status,
+                "technical_retrieved_at": technical_snapshot["retrieved_at"] if technical_snapshot else None}
     except HTTPException:
         raise
     except httpx.TimeoutException:
