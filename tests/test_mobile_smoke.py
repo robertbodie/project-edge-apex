@@ -1,0 +1,65 @@
+"""Static mobile app checks: prevent blank-screen regressions before deployment."""
+from html.parser import HTMLParser
+from pathlib import Path
+import re
+import unittest
+
+
+class DashboardParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = []
+        self.scripts = []
+        self.in_script = False
+
+    def handle_starttag(self, tag, attrs):
+        props = dict(attrs)
+        if "id" in props:
+            self.ids.append(props["id"])
+        if tag == "script" and "src" not in props:
+            self.in_script = True
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.in_script = False
+
+    def handle_data(self, data):
+        if self.in_script:
+            self.scripts.append(data)
+
+
+class MobileSmokeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.html = Path("static/index.html").read_text(encoding="utf-8")
+        cls.parser = DashboardParser()
+        cls.parser.feed(cls.html)
+        cls.js = "\n".join(cls.parser.scripts)
+
+    def test_no_duplicate_ids(self):
+        self.assertEqual(len(self.parser.ids), len(set(self.parser.ids)))
+
+    def test_every_static_dom_lookup_has_a_target(self):
+        # All $('id') lookups must refer to elements present in the HTML.
+        ids = set(self.parser.ids)
+        lookups = set(re.findall(r"\$\(['\"]([A-Za-z][\w-]*)['\"]\)", self.js))
+        self.assertFalse(lookups - ids, f"Missing dashboard elements: {sorted(lookups - ids)}")
+
+    def test_authenticated_controls_are_wired(self):
+        for control in ("cryptoRefresh", "cryptoScan", "cryptoValidate",
+                        "cryptoExtended", "analystRun", "scan"):
+            self.assertIn(control, self.parser.ids)
+            self.assertIn(f"$('{control}').disabled=!connected", self.js)
+            self.assertIn(f"$('{control}').addEventListener('click'", self.js)
+
+    def test_no_token_persistence_in_browser_storage(self):
+        self.assertNotIn("localStorage", self.js)
+        self.assertNotIn("sessionStorage", self.js)
+
+    def test_research_labels_do_not_claim_predictions(self):
+        self.assertIn("No AI model", self.html)
+        self.assertIn("Not independent validation", self.html)
+
+
+if __name__ == "__main__":
+    unittest.main()
