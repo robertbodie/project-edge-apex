@@ -21,6 +21,20 @@ class ValidationTests(unittest.TestCase):
         self.assertIsInstance(result["buy_hold_net_pct"], float)
         self.assertGreaterEqual(result["trade_count"], 0)
 
+    def test_evidence_and_robustness_diagnostics(self):
+        result = backtest(bars(), NOW)
+        self.assertIn(result["evidence_status"], ("insufficient_trades", "exploratory_only"))
+        self.assertEqual(result["trade_exposure_hours"], result["trade_count"] * HOLD_BARS)
+        split = result["chronological_split_diagnostic"]
+        self.assertEqual(split["first_half"]["trade_count"] + split["second_half"]["trade_count"], result["trade_count"])
+        self.assertTrue(result["max_trade_only_drawdown_pct"] is None or result["max_trade_only_drawdown_pct"] >= 0)
+
+    def test_flat_market_does_not_claim_proven_edge(self):
+        result = backtest(bars(step=0), NOW)
+        self.assertEqual(result["trade_count"], 0)
+        self.assertEqual(result["evidence_status"], "insufficient_trades")
+        self.assertIsNone(result["max_trade_only_drawdown_pct"])
+
     def test_unordered_provider_candles(self):
         self.assertEqual(backtest(list(reversed(bars())), NOW)["history_bars"], 240)
 
