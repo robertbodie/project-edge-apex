@@ -2,7 +2,7 @@
 import datetime as dt
 import unittest
 
-from crypto_validation import backtest, validate_candles, HOLD_BARS, history_windows, fetch_extended_history
+from crypto_validation import backtest, validate_candles, HOLD_BARS, history_windows, fetch_extended_history, classify_market_regime, summarize_regimes
 
 NOW = dt.datetime(2026, 11, 18, 12, tzinfo=dt.timezone.utc)
 
@@ -14,6 +14,25 @@ def bars(n=240, step=0.2):
 
 
 class ValidationTests(unittest.TestCase):
+    def test_regime_classification_uses_trailing_prices(self):
+        self.assertEqual(classify_market_regime([100] * 73), "sideways")
+        self.assertEqual(classify_market_regime([100] * 72 + [104]), "bullish")
+        self.assertEqual(classify_market_regime([100] * 72 + [96]), "bearish")
+        self.assertEqual(classify_market_regime([100] * 72), "insufficient_history")
+
+    def test_regime_summary_handles_sparse_samples(self):
+        sample = [{"market_regime": "bullish", "net_return_pct": 2.0},
+                  {"market_regime": "bearish", "net_return_pct": -1.0}]
+        summary = summarize_regimes(sample)
+        self.assertEqual(summary["bullish"]["trade_count"], 1)
+        self.assertEqual(summary["bearish"]["win_rate_pct"], 0.0)
+        self.assertIsNone(summary["sideways"]["mean_trade_net_pct"])
+        self.assertEqual(summary["bullish"]["evidence_status"], "insufficient_trades")
+
+    def test_backtest_regime_counts_match_trades(self):
+        result = backtest(bars(), NOW)
+        self.assertEqual(sum(x["trade_count"] for x in result["market_regime_summary"].values()), result["trade_count"])
+
     def test_history_windows_cover_exact_duration(self):
         for days in (7, 14, 30):
             windows = history_windows(NOW, days)
