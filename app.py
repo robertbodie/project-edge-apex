@@ -205,6 +205,23 @@ def home():
     return FileResponse(file, media_type="text/html")
 
 
+# Add these imports near the top of app.py:
+# from fastapi.responses import FileResponse  # already imported in v1.5.5
+# from pathlib import Path                  # already imported in v1.5.5
+
+@app.get('/manifest.webmanifest', include_in_schema=False)
+def pwa_manifest():
+    return FileResponse(BASE_DIR / 'static' / 'manifest.webmanifest', media_type='application/manifest+json')
+
+@app.get('/icon.svg', include_in_schema=False)
+def pwa_icon():
+    return FileResponse(BASE_DIR / 'static' / 'icon.svg', media_type='image/svg+xml')
+
+@app.get('/sw.js', include_in_schema=False)
+def pwa_service_worker():
+    return FileResponse(BASE_DIR / 'static' / 'sw.js', media_type='text/javascript', headers={'Service-Worker-Allowed':'/'})
+
+
 @app.get("/api/health")
 def health():
     return {"ok": True, "version": VERSION, "mode": "paper",
