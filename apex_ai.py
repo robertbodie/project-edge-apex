@@ -5,6 +5,7 @@ Groq API credentials stay server-side. No order or account tools are exposed.
 import os
 import logging
 import re
+import math
 import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -150,13 +151,13 @@ def compact_technical(payload):
         raise ValueError("Invalid technical payload")
     clean = {k: v for k in fields
              if type(v := indicators.get(k)) in (int, float)
-             and __import__("math").isfinite(v)}
+             and math.isfinite(v)}
     macd = indicators.get("macd_12_26_9")
     if isinstance(macd, dict):
         clean["macd_12_26_9"] = {
             k: v for k in ("macd", "signal", "histogram")
             if type(v := macd.get(k)) in (int, float)
-            and __import__("math").isfinite(v)
+            and math.isfinite(v)
         }
     for key in ("ema_trend",):
         if indicators.get(key) in ("bullish", "bearish", "mixed"):
