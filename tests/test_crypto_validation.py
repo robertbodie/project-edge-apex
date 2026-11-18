@@ -2,7 +2,7 @@
 import datetime as dt
 import unittest
 
-from crypto_validation import backtest, validate_candles, HOLD_BARS, history_windows, fetch_extended_history, classify_market_regime, summarize_regimes
+from crypto_validation import backtest, validate_candles, HOLD_BARS, history_windows, fetch_extended_history, classify_market_regime, summarize_regimes, chronological_evaluation_partition
 
 NOW = dt.datetime(2026, 11, 18, 12, tzinfo=dt.timezone.utc)
 
@@ -32,6 +32,31 @@ class ValidationTests(unittest.TestCase):
     def test_backtest_regime_counts_match_trades(self):
         result = backtest(bars(), NOW)
         self.assertEqual(sum(x["trade_count"] for x in result["market_regime_summary"].values()), result["trade_count"])
+
+    def test_partition_reconciles_trades_and_excludes_crossing(self):
+        report = backtest(bars(n=720), NOW)
+        partition = report["chronological_evaluation_partition"]
+        self.assertFalse(partition["independent_holdout"])
+        self.assertFalse(partition["parameters_fitted_on_earlier_period"])
+        self.assertEqual(
+            partition["earlier_period"]["trade_count"]
+            + partition["later_period"]["trade_count"]
+            + partition["excluded_boundary_crossing_trades"],
+            report["trade_count"],
+        )
+
+    def test_partition_does_not_assign_boundary_crossing_trade(self):
+        sample = bars(n=240)
+        boundary = sample[int(len(sample) * 0.7)][0]
+        trade = {
+            "entry_time": dt.datetime.fromtimestamp(boundary - 3600, dt.timezone.utc).isoformat(),
+            "exit_time": dt.datetime.fromtimestamp(boundary + 3600, dt.timezone.utc).isoformat(),
+            "net_return_pct": 1.0,
+        }
+        result = chronological_evaluation_partition([trade], sample)
+        self.assertEqual(result["excluded_boundary_crossing_trades"], 1)
+        self.assertEqual(result["earlier_period"]["trade_count"], 0)
+        self.assertEqual(result["later_period"]["trade_count"], 0)
 
     def test_history_windows_cover_exact_duration(self):
         for days in (7, 14, 30):
