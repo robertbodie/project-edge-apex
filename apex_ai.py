@@ -109,9 +109,9 @@ async def resolve_model(client, key, configured):
     return configured
 
 CRYPTO_QUESTION = re.compile(
-    r"\\b(crypto|bitcoin|btc|ethereum|eth|solana|sol|doge|xrp|ada|avalanche|avax|"
+    r"\b(crypto|bitcoin|btc|ethereum|eth|solana|sol|doge|xrp|ada|avalanche|avax|"
     r"coinbase|altcoin|market|momentum|rsi|breakout|opportunit(?:y|ies)|"
-    r"setup|scan)\\b", re.IGNORECASE
+    r"setup|scan)\b", re.IGNORECASE
 )
 
 
