@@ -40,7 +40,7 @@ class CryptoResearchTests(unittest.TestCase):
 
     def test_nonfinite_and_invalid_prices_rejected(self):
         rows = candles()
-        rows[-1][4] = float("nan")
+        rows[-8][4] = float("nan")
         with self.assertRaisesRegex(ValueError, "Gaps"):
             indicators(rows, now=NOW)
 
