@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch, AsyncMock, MagicMock
 from fastapi.testclient import TestClient
 from fastapi import FastAPI, Depends
-from apex_ai import router, compact_research, ChatRequest, Turn, resolve_model
+from apex_ai import router, compact_research, ChatRequest, Turn, resolve_model, choose_model
 
 class ApexAITests(unittest.TestCase):
     def test_research_whitelist(self):
@@ -42,6 +42,17 @@ class ApexAITests(unittest.TestCase):
         client.get=AsyncMock(return_value=response)
         selected=asyncio.run(resolve_model(client,"test-key","llama-3.3-70b-versatile"))
         self.assertEqual(selected,"llama-3.3-70b-versatile")
+
+    def test_choose_other_available_text_model(self):
+        entries=[{"id":"whisper-large-v3","active":True},
+                 {"id":"qwen/qwen3-32b","active":True}]
+        self.assertEqual(choose_model(entries,"llama-3.3-70b-versatile"),"qwen/qwen3-32b")
+
+    def test_reject_audio_only_model_list(self):
+        self.assertIsNone(choose_model([{"id":"whisper-large-v3","active":True}],"llama-3.3-70b-versatile"))
+
+    def test_reject_inactive_model(self):
+        self.assertIsNone(choose_model([{"id":"llama-3.3-70b-versatile","active":False}],"llama-3.3-70b-versatile"))
 
     def test_status_no_key(self):
         app=FastAPI()
