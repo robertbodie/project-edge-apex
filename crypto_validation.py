@@ -11,7 +11,7 @@ import math
 import statistics
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
 from crypto_research import GRANULARITY, PAIRS, indicators
 
@@ -39,7 +39,7 @@ def validate_candles(raw, now):
         ts, low, high, opened, close, volume = values
         if not all(math.isfinite(v) for v in values):
             continue
-        if ts < now.timestamp() - 14 * 86400 or ts > now.timestamp():
+        if ts < now.timestamp() - 45 * 86400 or ts > now.timestamp():
             continue
         if low <= 0 or high < low or opened <= 0 or close <= 0 or volume < 0:
             continue
@@ -171,4 +171,87 @@ async def validate():
         "requested_count": len(PAIRS),
         "assets": results,
         "conclusion": "Exploratory historical diagnostics only; no validated predictive or trading edge.",
+    }
+
+
+# Coinbase Exchange returns at most 300 hourly bars per request. Request bounded,
+# nonoverlapping 250-hour windows and reject incomplete results rather than
+# fabricating missing candles. The extended endpoint is single-asset to limit
+# public API load and avoid 10x fanout across 30-day requests.
+PAGE_BARS = 250
+EXTENDED_DAYS = 30
+
+
+def history_windows(now, days=EXTENDED_DAYS):
+    if days not in (7, 14, 30):
+        raise ValueError("Unsupported history duration")
+    end = int(now.timestamp()) // GRANULARITY * GRANULARITY
+    start = end - days * 86400
+    windows = []
+    while start < end:
+        stop = min(start + PAGE_BARS * GRANULARITY, end)
+        windows.append((start, stop))
+        start = stop
+    return windows
+
+
+async def fetch_extended_history(client, pair, now, days=EXTENDED_DAYS):
+    if pair not in PAIRS:
+        raise ValueError("Unsupported asset")
+    windows = history_windows(now, days)
+    merged = {}
+    for start, end in windows:
+        response = await client.get(
+            "https://api.exchange.coinbase.com/products/" + pair + "/candles",
+            params={
+                "granularity": GRANULARITY,
+                "start": dt.datetime.fromtimestamp(start, dt.timezone.utc).isoformat(),
+                "end": dt.datetime.fromtimestamp(end, dt.timezone.utc).isoformat(),
+            },
+        )
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, list):
+            raise ValueError("Invalid historical response")
+        for bar in data:
+            if not isinstance(bar, list) or len(bar) < 6:
+                continue
+            try:
+                timestamp = float(bar[0])
+            except (ValueError, TypeError, OverflowError):
+                continue
+            if math.isfinite(timestamp) and start <= timestamp < end:
+                merged[int(timestamp)] = bar
+    # No candle interpolation. validate_candles will reject missing hours.
+    return [merged[key] for key in sorted(merged)]
+
+
+@router.get("/validate/extended")
+async def validate_extended(
+    pair: str = Query(default="BTC-USD"),
+    days: int = Query(default=30, ge=7, le=30),
+):
+    if pair not in PAIRS or days not in (7, 14, 30):
+        raise HTTPException(422, "Choose a supported pair and 7, 14, or 30 days")
+    now = dt.datetime.now(dt.timezone.utc)
+    try:
+        async with httpx.AsyncClient(timeout=20.0, headers={
+            "Accept": "application/json", "User-Agent": "EDGE-Apex-Research/0.7"
+        }) as client:
+            raw = await fetch_extended_history(client, pair, now, days)
+        result = backtest(raw, now)
+    except (httpx.HTTPError, ValueError, TypeError, OverflowError) as exc:
+        log.warning("Extended history unavailable for %s: %s", pair, type(exc).__name__)
+        raise HTTPException(503, "Extended historical data unavailable or incomplete") from None
+    return {
+        "pair": pair,
+        "days_requested": days,
+        "pages_requested": len(history_windows(now, days)),
+        "provider": "Coinbase Exchange public API",
+        "read_only": True,
+        "trading_enabled": False,
+        "autopilot_enabled": False,
+        "evidence_status": "exploratory_only",
+        "conclusion": "A longer in-sample history is not independent out-of-sample validation.",
+        **result,
     }
