@@ -4,9 +4,11 @@ Groq API credentials stay server-side. No order or account tools are exposed.
 """
 import os
 import logging
+import re
 import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
+from crypto_research import scan as crypto_scan
 
 router = APIRouter(prefix="/api/apex", tags=["apex-assistant"])
 log = logging.getLogger("edge-apex.assistant")
@@ -43,7 +45,7 @@ def compact_research(items):
                         "AVAX-USD", "LINK-USD", "DOGE-USD", "LTC-USD", "BCH-USD"):
             continue
         out = {"pair": pair}
-        for field in ("momentum_24h_pct", "rsi14", "conditions_met", "conditions_total", "close_usd"):
+        for field in ("momentum_24h_pct", "rsi14", "conditions_met", "conditions_total", "close_usd", "sma20_usd", "prior_high20_usd", "relative_volume"):
             value = item.get(field)
             if type(value) in (int, float) and abs(value) < 1e12:
                 out[field] = value
@@ -106,6 +108,33 @@ async def resolve_model(client, key, configured):
         log.exception("Groq model discovery failed")
     return configured
 
+CRYPTO_QUESTION = re.compile(
+    r"\b(crypto|bitcoin|btc|ethereum|eth|solana|sol|doge|xrp|ada|avalanche|avax|"
+    r"coinbase|altcoin|market|momentum|rsi|breakout|opportunit(?:y|ies)|"
+    r"setup|scan)\b", re.IGNORECASE
+)
+
+
+async def get_verified_research(question):
+    """Use the server's own Coinbase scanner, never trust browser-supplied quotes."""
+    if not CRYPTO_QUESTION.search(question):
+        return None, "not_requested"
+    try:
+        snapshot = await crypto_scan()
+        analyzed = [item for item in snapshot["assets"] if item.get("status") == "analyzed"]
+        # Keep the complete analyzed universe so the model can find a named coin.
+        return {
+            "provider": snapshot["provider"],
+            "retrieved_at": snapshot["retrieved_at"],
+            "timeframe": snapshot["timeframe"],
+            "ranking_basis": snapshot["ranking_basis"],
+            "assets": compact_research(analyzed),
+        }, "server_verified"
+    except (HTTPException, httpx.HTTPError, ValueError, TypeError, KeyError):
+        log.warning("Verified Coinbase research unavailable for Apex chat")
+        return None, "unavailable"
+
+
 @router.post("/chat")
 async def chat(request: ChatRequest):
     key = os.getenv("GROQ_API_KEY", "").strip()
@@ -114,12 +143,14 @@ async def chat(request: ChatRequest):
     model = os.getenv("APEX_GROQ_MODEL", "llama-3.3-70b-versatile").strip()
     if not model or len(model) > 80:
         raise HTTPException(503, "AI model configuration is invalid")
-    # Research is client-supplied context and must not be presented as independently verified.
+    # Never forward browser-supplied market numbers to the model as facts.
     import json
-    context = compact_research(request.research)
+    snapshot, research_status = await get_verified_research(request.message)
     messages = [{"role": "system", "content": SYSTEM}]
-    if context:
-        messages.append({"role": "system", "content": "Client-provided research snapshot (unverified, may be stale): " + json.dumps(context)})
+    if snapshot:
+        messages.append({"role": "system", "content": "Server-fetched Coinbase Exchange hourly market observations (not trade signals): " + json.dumps(snapshot)})
+    elif research_status == "unavailable":
+        messages.append({"role": "system", "content": "Current Coinbase research retrieval failed. Do not infer current prices or market conditions."})
     for turn in request.history[-8:]:
         messages.append({"role": turn.role, "content": turn.content})
     messages.append({"role": "user", "content": request.message})
@@ -152,7 +183,8 @@ async def chat(request: ChatRequest):
             raise ValueError("Empty AI answer")
         return {"answer": answer[:4000], "generative": True, "trading_enabled": False,
                 "model": selected_model,
-                "research_context": "client_supplied_unverified" if context else "none"}
+                "research_context": research_status,
+                "research_retrieved_at": snapshot["retrieved_at"] if snapshot else None}
     except HTTPException:
         raise
     except httpx.TimeoutException:
