@@ -3,7 +3,14 @@ import unittest
 
 from crypto_analyst import explain_research
 from crypto_validation import backtest
-from tests.test_crypto_validation import NOW, bars
+import datetime as dt
+
+NOW = dt.datetime(2026, 11, 18, 12, tzinfo=dt.timezone.utc)
+
+def bars(n=240, step=0.2):
+    start = int(NOW.timestamp()) - n * 3600
+    return [[start + i * 3600, 99 + i * step, 101 + i * step,
+             100 + i * step, 100 + i * step, 100 + i] for i in range(n)]
 
 
 class AnalystTests(unittest.TestCase):
