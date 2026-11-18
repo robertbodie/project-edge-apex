@@ -59,6 +59,34 @@ def validate_candles(raw, now):
     return ordered
 
 
+def classify_market_regime(closes):
+    """Trailing 72-hour regime known at signal close; descriptive only."""
+    if len(closes) < 73:
+        return "insufficient_history"
+    first, last = closes[-73], closes[-1]
+    if not (math.isfinite(first) and math.isfinite(last)) or first <= 0 or last <= 0:
+        return "insufficient_history"
+    change_pct = (last / first - 1) * 100
+    if change_pct >= 3:
+        return "bullish"
+    if change_pct <= -3:
+        return "bearish"
+    return "sideways"
+
+
+def summarize_regimes(trades):
+    summary = {}
+    for regime in ("bullish", "bearish", "sideways", "insufficient_history"):
+        returns = [t["net_return_pct"] for t in trades if t["market_regime"] == regime]
+        summary[regime] = {
+            "trade_count": len(returns),
+            "mean_trade_net_pct": round(statistics.mean(returns), 4) if returns else None,
+            "win_rate_pct": round(100 * sum(x > 0 for x in returns) / len(returns), 2) if returns else None,
+            "evidence_status": "insufficient_trades" if len(returns) < 10 else "exploratory_only",
+        }
+    return summary
+
+
 def backtest(raw, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     bars = validate_candles(raw, now)
@@ -79,7 +107,9 @@ def backtest(raw, now=None):
             cost = (FEE_BPS_PER_SIDE + SLIPPAGE_BPS_PER_SIDE) * 2 / 100
             net = ((exit_price * (1 - (FEE_BPS_PER_SIDE + SLIPPAGE_BPS_PER_SIDE) / 10000)) /
                    (entry * (1 + (FEE_BPS_PER_SIDE + SLIPPAGE_BPS_PER_SIDE) / 10000)) - 1) * 100
+            regime = classify_market_regime([bar[4] for bar in bars[:signal_end + 1]])
             trades.append({
+                "market_regime": regime,
                 "signal_time": signal_now.isoformat(),
                 "entry_time": dt.datetime.fromtimestamp(bars[entry_i][0], dt.timezone.utc).isoformat(),
                 "exit_time": dt.datetime.fromtimestamp(bars[exit_i][0], dt.timezone.utc).isoformat(),
@@ -132,8 +162,10 @@ def backtest(raw, now=None):
         "trade_exposure_hours": len(trades) * HOLD_BARS,
         "chronological_split_diagnostic": split_diagnostic,
         "evidence_status": "insufficient_trades" if len(trades) < 10 else "exploratory_only",
+        "market_regime_method": "Trailing 72h close return at signal time: bullish >= +3%, bearish <= -3%, otherwise sideways; insufficient history unclassified",
+        "market_regime_summary": summarize_regimes(trades),
         "trades": trades,
-        "limitations": "Exploratory ~300-hour maximum public sample; no out-of-sample holdout, funding, spread dynamics, liquidity capacity, or statistical significance. Strategy is not validated. Trade-only drawdown excludes idle time; buy-and-hold uses a different exposure window. Chronological halves are NOT independent out-of-sample tests.",
+        "limitations": "Exploratory ~300-hour maximum public sample; no out-of-sample holdout, funding, spread dynamics, liquidity capacity, or statistical significance. Strategy is not validated. Trade-only drawdown excludes idle time; buy-and-hold uses a different exposure window. Chronological halves are NOT independent out-of-sample tests. Regime groups are descriptive, small-sample, and not predictive.",
     }
 
 
