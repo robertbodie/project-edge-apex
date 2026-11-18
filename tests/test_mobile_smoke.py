@@ -58,6 +58,13 @@ class MobileSmokeTests(unittest.TestCase):
         self.assertIn("$('scan').click()", self.js)
         self.assertIn("Scan opportunities", self.js)
 
+    def test_opportunity_cards_do_not_imply_trade_probabilities(self):
+        self.assertIn("opportunity-track", self.html)
+        self.assertIn("Watch only", self.js)
+        self.assertIn("This is not a success probability", self.js)
+        self.assertIn("No validated edge", self.js)
+        self.assertIn("data-detail", self.js)
+
     def test_no_token_persistence_in_browser_storage(self):
         self.assertNotIn("localStorage", self.js)
         self.assertNotIn("sessionStorage", self.js)
