@@ -1,9 +1,9 @@
 """Apex AI request contract tests; no provider credentials or network needed."""
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock, MagicMock
 from fastapi.testclient import TestClient
 from fastapi import FastAPI, Depends
-from apex_ai import router, compact_research, ChatRequest, Turn
+from apex_ai import router, compact_research, ChatRequest, Turn, resolve_model
 
 class ApexAITests(unittest.TestCase):
     def test_research_whitelist(self):
@@ -22,6 +22,26 @@ class ApexAITests(unittest.TestCase):
             response=TestClient(app).post("/api/apex/chat",json={"message":"hello"})
         self.assertEqual(response.status_code,503)
         self.assertNotIn("Bearer",response.text)
+
+    def test_model_fallback_discovery(self):
+        import asyncio
+        response=MagicMock()
+        response.status_code=200
+        response.json.return_value={"data":[{"id":"llama-3.1-8b-instant"}]}
+        client=MagicMock()
+        client.get=AsyncMock(return_value=response)
+        selected=asyncio.run(resolve_model(client,"test-key","llama-3.3-70b-versatile"))
+        self.assertEqual(selected,"llama-3.1-8b-instant")
+
+    def test_keep_configured_model_when_available(self):
+        import asyncio
+        response=MagicMock()
+        response.status_code=200
+        response.json.return_value={"data":[{"id":"llama-3.3-70b-versatile"}]}
+        client=MagicMock()
+        client.get=AsyncMock(return_value=response)
+        selected=asyncio.run(resolve_model(client,"test-key","llama-3.3-70b-versatile"))
+        self.assertEqual(selected,"llama-3.3-70b-versatile")
 
     def test_status_no_key(self):
         app=FastAPI()
