@@ -39,7 +39,7 @@ jobs:
                       self.chunks.append(data)
           p = Scripts()
           p.feed(Path('static/index.html').read_text())
-          Path('/tmp/edge-apex-dashboard.js').write_text('\\n'.join(p.chunks))
+          Path('/tmp/edge-apex-dashboard.js').write_text(chr(10).join(p.chunks))
           PY
           node --check /tmp/edge-apex-dashboard.js
           node --check static/sw.js
