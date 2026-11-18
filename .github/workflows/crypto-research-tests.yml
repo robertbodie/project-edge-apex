@@ -1,7 +1,7 @@
 name: Crypto research regression tests
 on:
   push:
-    branches: [main, feature/extended-crypto-history-v0-7]
+    branches: [main, feature/market-regimes-v0-8]
   pull_request:
     branches: [main]
 permissions:
