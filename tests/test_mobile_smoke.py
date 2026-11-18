@@ -52,6 +52,12 @@ class MobileSmokeTests(unittest.TestCase):
             self.assertIn(f"$('{control}').disabled=!connected", self.js)
             self.assertIn(f"$('{control}').addEventListener('click'", self.js)
 
+    def test_briefing_action_runs_scan_when_connected(self):
+        self.assertIn("apexBriefAction", self.parser.ids)
+        self.assertIn("if(!token){showView('connection');return}", self.js)
+        self.assertIn("$('scan').click()", self.js)
+        self.assertIn("Scan opportunities", self.js)
+
     def test_no_token_persistence_in_browser_storage(self):
         self.assertNotIn("localStorage", self.js)
         self.assertNotIn("sessionStorage", self.js)
