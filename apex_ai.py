@@ -55,6 +55,31 @@ def status():
     return {"generative_ai_available": bool(os.getenv("GROQ_API_KEY", "").strip()),
             "provider": "Groq", "trading_enabled": False}
 
+async def resolve_model(client, key, configured):
+    """Discover available Groq chat models with the same server-side key."""
+    try:
+        response = await client.get(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": "Bearer " + key},
+            timeout=12.0,
+        )
+        if response.status_code != 200:
+            log.warning("Groq model discovery returned HTTP %s", response.status_code)
+            return configured
+        entries = response.json().get("data", [])
+        ids = {item.get("id") for item in entries if isinstance(item, dict) and isinstance(item.get("id"), str)}
+        if configured in ids:
+            return configured
+        for preferred in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
+            if preferred in ids:
+                log.info("Configured Groq model unavailable; using discovered fallback model %s", preferred)
+                return preferred
+        log.warning("No supported fallback Groq chat model discovered")
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        log.exception("Groq model discovery failed")
+    return configured
+
+
 @router.post("/chat")
 async def chat(request: ChatRequest):
     key = os.getenv("GROQ_API_KEY", "").strip()
@@ -74,10 +99,11 @@ async def chat(request: ChatRequest):
     messages.append({"role": "user", "content": request.message})
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
+            selected_model = await resolve_model(client, key, model)
             response = await client.post(
                 "https://api.groq.com/openai/v1/chat/completions",
                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
-                json={"model": model, "messages": messages, "max_completion_tokens": 450},
+                json={"model": selected_model, "messages": messages, "max_completion_tokens": 450},
             )
         if response.status_code != 200:
             # Only surface generic, actionable categories. Never expose upstream
@@ -99,6 +125,7 @@ async def chat(request: ChatRequest):
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError("Empty AI answer")
         return {"answer": answer[:4000], "generative": True, "trading_enabled": False,
+                "model": selected_model,
                 "research_context": "client_supplied_unverified" if context else "none"}
     except HTTPException:
         raise
