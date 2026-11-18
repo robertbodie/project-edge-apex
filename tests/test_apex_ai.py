@@ -18,7 +18,7 @@ class ApexAITests(unittest.TestCase):
     def test_no_key_returns_503(self):
         app=FastAPI()
         app.include_router(router)
-        with patch.dict("os.environ",{"OPENAI_API_KEY":""}):
+        with patch.dict("os.environ",{"GROQ_API_KEY":""}):
             response=TestClient(app).post("/api/apex/chat",json={"message":"hello"})
         self.assertEqual(response.status_code,503)
         self.assertNotIn("Bearer",response.text)
@@ -26,7 +26,7 @@ class ApexAITests(unittest.TestCase):
     def test_status_no_key(self):
         app=FastAPI()
         app.include_router(router)
-        with patch.dict("os.environ",{"OPENAI_API_KEY":""}):
+        with patch.dict("os.environ",{"GROQ_API_KEY":""}):
             response=TestClient(app).get("/api/apex/status")
         self.assertEqual(response.json()["generative_ai_available"],False)
 
