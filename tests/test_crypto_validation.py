@@ -2,7 +2,7 @@
 import datetime as dt
 import unittest
 
-from crypto_validation import backtest, validate_candles, HOLD_BARS
+from crypto_validation import backtest, validate_candles, HOLD_BARS, history_windows, fetch_extended_history
 
 NOW = dt.datetime(2026, 11, 18, 12, tzinfo=dt.timezone.utc)
 
@@ -14,6 +14,44 @@ def bars(n=240, step=0.2):
 
 
 class ValidationTests(unittest.TestCase):
+    def test_history_windows_cover_exact_duration(self):
+        for days in (7, 14, 30):
+            windows = history_windows(NOW, days)
+            self.assertEqual(windows[0][0], int(NOW.timestamp()) - days * 86400)
+            self.assertEqual(windows[-1][1], int(NOW.timestamp()))
+            self.assertTrue(all(end - start <= 250 * 3600 for start, end in windows))
+            self.assertTrue(all(a[1] == b[0] for a, b in zip(windows, windows[1:])))
+
+    def test_history_windows_reject_invalid_duration(self):
+        with self.assertRaises(ValueError):
+            history_windows(NOW, 60)
+
+    def test_extended_history_merges_pages_without_duplicates(self):
+        import asyncio
+        sample = bars(n=720)
+        class FakeResponse:
+            def __init__(self, data):
+                self.data = data
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return self.data
+        class FakeClient:
+            async def get(self, url, params):
+                start = dt.datetime.fromisoformat(params["start"]).timestamp()
+                end = dt.datetime.fromisoformat(params["end"]).timestamp()
+                return FakeResponse([bar for bar in sample if start <= bar[0] < end])
+        result = asyncio.run(fetch_extended_history(FakeClient(), "BTC-USD", NOW, 30))
+        self.assertEqual(len(result), 720)
+        self.assertEqual(result[0][0], sample[0][0])
+        self.assertEqual(result[-1][0], sample[-1][0])
+        self.assertEqual(backtest(result, NOW)["history_bars"], 720)
+
+    def test_extended_history_rejects_unlisted_pairs(self):
+        import asyncio
+        with self.assertRaises(ValueError):
+            asyncio.run(fetch_extended_history(None, "FAKE-USD", NOW, 30))
+
     def test_sufficient_sample_and_benchmark(self):
         result = backtest(bars(), NOW)
         self.assertEqual(result["history_bars"], 240)
