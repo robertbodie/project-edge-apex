@@ -18,6 +18,7 @@ from crypto_market import router as crypto_market_router
 from crypto_research import router as crypto_research_router
 from crypto_validation import router as crypto_validation_router
 from crypto_analyst import router as crypto_analyst_router
+from apex_ai import router as apex_ai_router
 from batch_scanner import router as batch_scanner_router
 from opportunity_radar import router as opportunity_radar_router
 from historical_backtest import router as historical_backtest_router
@@ -64,6 +65,7 @@ app.include_router(crypto_market_router, dependencies=[Depends(token_check)])
 app.include_router(crypto_research_router, dependencies=[Depends(token_check)])
 app.include_router(crypto_validation_router, dependencies=[Depends(token_check)])
 app.include_router(crypto_analyst_router, dependencies=[Depends(token_check)])
+app.include_router(apex_ai_router, dependencies=[Depends(token_check)])
 app.include_router(
     market_data_router,
     dependencies=[Depends(token_check)]
