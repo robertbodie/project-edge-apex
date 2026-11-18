@@ -55,6 +55,32 @@ def status():
     return {"generative_ai_available": bool(os.getenv("GROQ_API_KEY", "").strip()),
             "provider": "Groq", "trading_enabled": False}
 
+def choose_model(entries, configured):
+    """Pick an active general-purpose text model; never select audio/vision/safety models."""
+    eligible = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("id")
+        if not isinstance(name, str):
+            continue
+        lower = name.lower()
+        if not any(word in lower for word in ("llama", "qwen", "gemma", "gpt-oss", "mixtral")):
+            continue
+        if any(word in lower for word in ("guard", "safeguard", "vision", "audio", "whisper", "transcri", "tts", "speech", "prompt-guard")):
+            continue
+        if item.get("active") is False:
+            continue
+        eligible.append(name)
+    if configured in eligible:
+        return configured
+    for preferred in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant",
+                      "openai/gpt-oss-20b", "openai/gpt-oss-120b"):
+        if preferred in eligible:
+            return preferred
+    return sorted(eligible)[0] if eligible else None
+
+
 async def resolve_model(client, key, configured):
     """Discover available Groq chat models with the same server-side key."""
     try:
@@ -67,18 +93,18 @@ async def resolve_model(client, key, configured):
             log.warning("Groq model discovery returned HTTP %s", response.status_code)
             return configured
         entries = response.json().get("data", [])
-        ids = {item.get("id") for item in entries if isinstance(item, dict) and isinstance(item.get("id"), str)}
-        if configured in ids:
-            return configured
-        for preferred in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
-            if preferred in ids:
-                log.info("Configured Groq model unavailable; using discovered fallback model %s", preferred)
-                return preferred
-        log.warning("No supported fallback Groq chat model discovered")
+        selected = choose_model(entries, configured)
+        if selected:
+            if selected != configured:
+                log.info("Using available Groq chat model %s instead of configured model", selected)
+            return selected
+        log.warning("Groq returned no eligible text chat models")
+        raise HTTPException(503, "Groq account has no available compatible text chat models.")
+    except HTTPException:
+        raise
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         log.exception("Groq model discovery failed")
     return configured
-
 
 @router.post("/chat")
 async def chat(request: ChatRequest):
