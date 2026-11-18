@@ -118,8 +118,8 @@ CRYPTO_QUESTION = re.compile(
 
 
 TECHNICAL_QUESTION = re.compile(
-    r"\\b(technical|indicator|indicators|macd|ema|moving average|atr|rsi|"
-    r"chart|trend|analy[sz]e|analysis)\\b", re.IGNORECASE
+    r"\b(technical|indicator|indicators|macd|ema|moving average|atr|rsi|"
+    r"chart|trend|analy[sz]e|analysis)\b", re.IGNORECASE
 )
 PAIR_ALIASES = {
     "BTC-USD": ("btc", "bitcoin"),
@@ -135,7 +135,7 @@ def requested_technical_pair(question):
     if not TECHNICAL_QUESTION.search(question):
         return None
     for pair, names in PAIR_ALIASES.items():
-        if any(re.search(r"\\b" + re.escape(name) + r"\\b", question, re.IGNORECASE)
+        if any(re.search(r"\b" + re.escape(name) + r"\b", question, re.IGNORECASE)
                for name in names):
             return pair
     return None
