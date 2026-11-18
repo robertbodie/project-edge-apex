@@ -1,7 +1,7 @@
 name: Crypto research regression tests
 on:
   push:
-    branches: [main, feature/crypto-historical-validation-v0-6]
+    branches: [main, feature/crypto-validation-quality-v0-6-1]
   pull_request:
     branches: [main]
 permissions:

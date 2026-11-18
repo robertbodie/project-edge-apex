@@ -91,6 +91,24 @@ def backtest(raw, now=None):
         else:
             cursor += 1
     returns = [t["net_return_pct"] for t in trades]
+    # This is a sequential trade-only equity curve, NOT a mark-to-market
+    # portfolio drawdown: time between trades is excluded.
+    equity = 1.0
+    peak = 1.0
+    max_trade_drawdown = 0.0
+    for trade in trades:
+        equity *= 1 + trade["net_return_pct"] / 100
+        peak = max(peak, equity)
+        max_trade_drawdown = max(max_trade_drawdown, (peak - equity) / peak * 100)
+    split_time = bars[len(bars) // 2][0]
+    early = [t["net_return_pct"] for t in trades if dt.datetime.fromisoformat(t["signal_time"]).timestamp() < split_time]
+    late = [t["net_return_pct"] for t in trades if dt.datetime.fromisoformat(t["signal_time"]).timestamp() >= split_time]
+    # A chronological split is diagnostic only; parameters were not trained
+    # on the first half and the second half is not an independent holdout.
+    split_diagnostic = {
+        "first_half": {"trade_count": len(early), "mean_net_pct": round(statistics.mean(early), 4) if early else None},
+        "second_half": {"trade_count": len(late), "mean_net_pct": round(statistics.mean(late), 4) if late else None},
+    }
     # Buy-and-hold across identical observation window, with the same round-trip costs.
     start = bars[51][3]
     end = bars[-1][4]
@@ -110,8 +128,12 @@ def backtest(raw, now=None):
         "median_trade_net_pct": round(statistics.median(returns), 4) if returns else None,
         "compounded_trade_net_pct": round((math.prod(1 + x / 100 for x in returns) - 1) * 100, 4) if returns else None,
         "buy_hold_net_pct": round(hold_net, 4),
+        "max_trade_only_drawdown_pct": round(max_trade_drawdown, 4) if trades else None,
+        "trade_exposure_hours": len(trades) * HOLD_BARS,
+        "chronological_split_diagnostic": split_diagnostic,
+        "evidence_status": "insufficient_trades" if len(trades) < 10 else "exploratory_only",
         "trades": trades,
-        "limitations": "Exploratory ~300-hour maximum public sample; no out-of-sample holdout, funding, spread dynamics, liquidity capacity, or statistical significance. Strategy is not validated. Buy-and-hold uses a different exposure window.",
+        "limitations": "Exploratory ~300-hour maximum public sample; no out-of-sample holdout, funding, spread dynamics, liquidity capacity, or statistical significance. Strategy is not validated. Trade-only drawdown excludes idle time; buy-and-hold uses a different exposure window. Chronological halves are NOT independent out-of-sample tests.",
     }
 
 
