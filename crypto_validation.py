@@ -87,6 +87,48 @@ def summarize_regimes(trades):
     return summary
 
 
+def chronological_evaluation_partition(trades, bars, fraction=0.70):
+    """Fixed 70/30 chronological diagnostic with boundary-crossing trades excluded.
+
+    This is NOT independent out-of-sample validation: strategy parameters were
+    already chosen, and no untouched holdout dataset has been established.
+    """
+    boundary_i = int(len(bars) * fraction)
+    boundary_ts = bars[boundary_i][0]
+    before = []
+    after = []
+    excluded = 0
+    for trade in trades:
+        entry = dt.datetime.fromisoformat(trade["entry_time"]).timestamp()
+        exit_at = dt.datetime.fromisoformat(trade["exit_time"]).timestamp()
+        if exit_at <= boundary_ts:
+            before.append(trade["net_return_pct"])
+        elif entry >= boundary_ts:
+            after.append(trade["net_return_pct"])
+        else:
+            excluded += 1
+
+    def stats(returns):
+        return {
+            "trade_count": len(returns),
+            "mean_trade_net_pct": round(statistics.mean(returns), 4) if returns else None,
+            "win_rate_pct": round(100 * sum(x > 0 for x in returns) / len(returns), 2) if returns else None,
+            "evidence_status": "insufficient_trades" if len(returns) < 10 else "exploratory_only",
+        }
+
+    return {
+        "boundary_time": dt.datetime.fromtimestamp(boundary_ts, dt.timezone.utc).isoformat(),
+        "training_fraction_label": "earlier_70_percent_no_training_performed",
+        "evaluation_fraction_label": "later_30_percent_not_independent",
+        "earlier_period": stats(before),
+        "later_period": stats(after),
+        "excluded_boundary_crossing_trades": excluded,
+        "independent_holdout": False,
+        "parameters_fitted_on_earlier_period": False,
+        "conclusion": "Chronological partition is descriptive only; no model fitting or independent untouched holdout.",
+    }
+
+
 def backtest(raw, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     bars = validate_candles(raw, now)
@@ -161,11 +203,12 @@ def backtest(raw, now=None):
         "max_trade_only_drawdown_pct": round(max_trade_drawdown, 4) if trades else None,
         "trade_exposure_hours": len(trades) * HOLD_BARS,
         "chronological_split_diagnostic": split_diagnostic,
+        "chronological_evaluation_partition": chronological_evaluation_partition(trades, bars),
         "evidence_status": "insufficient_trades" if len(trades) < 10 else "exploratory_only",
         "market_regime_method": "Trailing 72h close return at signal time: bullish >= +3%, bearish <= -3%, otherwise sideways; insufficient history unclassified",
         "market_regime_summary": summarize_regimes(trades),
         "trades": trades,
-        "limitations": "Exploratory ~300-hour maximum public sample; no out-of-sample holdout, funding, spread dynamics, liquidity capacity, or statistical significance. Strategy is not validated. Trade-only drawdown excludes idle time; buy-and-hold uses a different exposure window. Chronological halves are NOT independent out-of-sample tests. Regime groups are descriptive, small-sample, and not predictive.",
+        "limitations": "Exploratory ~300-hour maximum public sample; no out-of-sample holdout, funding, spread dynamics, liquidity capacity, or statistical significance. Strategy is not validated. Trade-only drawdown excludes idle time; buy-and-hold uses a different exposure window. Chronological halves and the 70/30 partition are NOT independent out-of-sample tests. Regime groups are descriptive, small-sample, and not predictive.",
     }
 
 

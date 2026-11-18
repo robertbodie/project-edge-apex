@@ -40,10 +40,16 @@ def explain_research(pair, report):
                 f"In the {name} trailing-price regime, {data['trade_count']} hypothetical trades "
                 f"had a mean net return of {data['mean_trade_net_pct']}%."
             )
+    partition = report["chronological_evaluation_partition"]
+    facts.append(
+        f"Fixed chronological 70/30 diagnostic: earlier period {partition['earlier_period']['trade_count']} "
+        f"trades, later period {partition['later_period']['trade_count']} trades; "
+        f"{partition['excluded_boundary_crossing_trades']} boundary-crossing trades excluded."
+    )
     warnings = [
         "Historical associations are not predictions or evidence of a reliable trading edge.",
         "Regimes use trailing 72-hour returns and do not forecast future conditions.",
-        "This is in-sample research without an independent holdout or statistical significance test.",
+        "The 70/30 chronological partition is descriptive, not an independent untouched holdout or a statistical significance test.",
         "Results omit changing spreads, market impact, funding and execution uncertainty.",
     ]
     if count < 10:
@@ -64,6 +70,7 @@ def explain_research(pair, report):
             "mean_trade_net_pct": report["mean_trade_net_pct"],
             "win_rate_pct": report["win_rate_pct"],
             "market_regime_summary": regimes,
+            "chronological_evaluation_partition": partition,
         },
     }
 
