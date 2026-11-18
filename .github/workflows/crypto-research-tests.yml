@@ -1,0 +1,22 @@
+name: Crypto research regression tests
+on:
+  push:
+    branches: [main, feature/crypto-research-v0-4]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  crypto-research:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install minimal test dependencies
+        run: python -m pip install 'fastapi>=0.115,<1' 'httpx>=0.27,<1'
+      - name: Compile Python source
+        run: python -m py_compile crypto_research.py app.py
+      - name: Run offline research tests
+        run: python -m unittest discover -s tests -p 'test_crypto_research.py' -v
