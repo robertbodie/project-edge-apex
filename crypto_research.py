@@ -93,6 +93,20 @@ def indicators(raw, now=None):
     }
 
 
+def rank_assets(results):
+    """Sort analyzed assets by descriptive condition coverage; ties share rank."""
+    ranked = sorted(results, key=lambda x: (
+        x["status"] != "analyzed", -x.get("conditions_met", 0), x["pair"]
+    ))
+    for item in ranked:
+        if item["status"] == "analyzed":
+            item["rank"] = 1 + sum(
+                other["status"] == "analyzed" and other["conditions_met"] > item["conditions_met"]
+                for other in ranked
+            )
+    return ranked
+
+
 @router.get("/scan")
 async def scan():
     """Fetch bounded public hourly candles and return ranked descriptive metrics."""
@@ -116,15 +130,7 @@ async def scan():
                 return {"pair": pair, "status": "unavailable", "reason": "Insufficient, stale, or unavailable market data"}
         results = await asyncio.gather(*(one(pair) for pair in PAIRS))
     analyzed = sum(x["status"] == "analyzed" for x in results)
-    # Stable ordering: analyzed first, strongest condition coverage first; no
-    # implied profitability, confidence, or prediction. Unavailable assets last.
-    results.sort(key=lambda x: (x["status"] != "analyzed", -x.get("conditions_met", 0), x["pair"]))
-    for item in results:
-        if item["status"] == "analyzed":
-            item["rank"] = 1 + sum(
-                other["status"] == "analyzed" and other["conditions_met"] > item["conditions_met"]
-                for other in results
-            )
+    results = rank_assets(results)
     if analyzed == 0:
         raise HTTPException(503, "No valid recent crypto candle data available")
     return {
