@@ -11,6 +11,7 @@ from alpaca_paper_broker import paper_broker_snapshot
 from paper_autopilot_controller import propose_paper_order
 from paper_submission_service import submit_claimed_paper_order
 from paper_watchlist_scan import scan_watchlist
+from paper_fresh_entry import fresh_entry
 
 
 def enabled():
@@ -59,8 +60,9 @@ async def experimental_paper_tick(*, connection_factory, scanner=None,
     for signal in scan.get("candidates",[]):
         if signal.get("confirmed") is not True:
             continue
-        if os.getenv("EDGE_PAPER_ALLOW_PRIOR_CLOSE_LIMITS","").lower()!="true":
-            results.append({"symbol":signal.get("symbol"),"status":"BLOCKED_STALE_ENTRY_REFERENCE"})
+        signal=fresh_entry(signal,now=now)
+        if signal is None:
+            results.append({"status":"BLOCKED_STALE_OR_UNAVAILABLE_QUOTE"})
             continue
         fresh=reader()
         fresh_account=fresh.get("account")
