@@ -297,6 +297,114 @@ nav.foot button:active{transform:scale(.91)}
 <details class="apex-plan-details"><summary>Actual paper decisions <span id="apexLedgerStatus">Not loaded</span></summary><div id="apexLedgerRows" class="apex-ledger-list"><p class="muted">No paper decision records retrieved.</p></div><p class="muted">Durable server-side decisions, not hypothetical previews. Submitted paper orders are not proof of fills; verify with the broker feed.</p></details><p class="apex-plan-disclaimer">Read-only research preview. Passing these indicative checks is not permission to trade, a confirmed order, or a predicted return. Broker execution runs separately.</p></div><p class="muted">Saved research is not an order or live trading signal. Timestamps refer to completed server research, which can become stale.</p></div><div class="apex-assistant"><div class="apex-chat-head"><div class="apex-avatar" aria-hidden="true">✦</div><div><strong>Apex</strong><div class="apex-chat-subtitle">Ask anything · Market answers use source-checked evidence</div><div class="apex-chat-subtitle" id="apexChatSourceHealth" role="status">Background stock and crypto scans ~15 minutes, best effort</div></div><span class="apex-online">● Apex AI</span></div><div id="apexConversation" class="apex-conversation" role="log" aria-label="Apex conversation" aria-live="polite"><div class="apex-message agent"><span class="apex-mini-avatar" aria-hidden="true">✦</span><div class="apex-message-body"><div class="apex-bubble">Hey! I'm Apex. Ask me about market research, or tap <strong>Show crypto research</strong> to see an evidence-based visual breakdown. Ask about opportunities, broker activity and market evidence.</div></div></div></div><details class="apex-prompt-menu"><summary>✦ Suggested questions</summary><div class="apex-prompts"><button class="secondary" data-apex-question="Show crypto research">📊 Show crypto research</button><button class="secondary" data-apex-question="What is a setup?">What is a setup?</button><button class="secondary" data-apex-question="What does win rate mean?">Win rate?</button><button class="secondary" data-apex-question="Can Apex trade for me?">Can you trade?</button></div></details><form id="apexAskForm" class="apex-input-row"><input id="apexQuestion" aria-label="Message Apex" placeholder="Message Apex…" maxlength="240" autocomplete="off"><button class="primary" type="submit" aria-label="Send message">➤</button></form><p class="apex-chat-disclaimer">AI replies are available after server configuration. Market cards use public Coinbase research; crypto execution remains research-only.</p></div><details class="apex-research-tools"><summary>Research lab &amp; advanced tools</summary><p class="muted">Historical research and evidence tools.</p><div class="sectionhead"><h2>Evidence analyst</h2><button id="analystRun" class="primary" disabled>Explain BTC</button></div><p class="muted" id="analystStatus">Evidence-only explanations. No AI model or predictions are active.</p><div id="analystResults"></div><a class="link" href="/docs" target="_blank" rel="noopener">Open research API docs ↗</a></details></section><section class="panel hidden" id="strategies"><div class="broker-kicker">◈ EDGE APEX / STRATEGY CONTROL</div><div class="sectionhead"><h2>Trade preferences</h2><span class="tag">DESIGN PREVIEW</span></div><p class="muted">Explore your preferred modes. These switches are local to this page and do not change the running bot or place orders. Only the existing experimental stock breakout strategy is implemented.</p><div class="strategy-options"><button type="button" class="strategy-choice chosen" data-strategy="breakout" aria-pressed="true"><span>↗</span><div><strong>Breakout</strong><small>Existing experimental paper-stock strategy</small></div><em>Current backend</em></button><button type="button" class="strategy-choice" data-strategy="swing" aria-pressed="false"><span>◷</span><div><strong>Swing trades</strong><small>Hold for days or weeks</small></div><em>Planned</em></button><button type="button" class="strategy-choice" data-strategy="intraday" aria-pressed="false"><span>⚡</span><div><strong>Short-term / intraday</strong><small>Shorter-duration setups</small></div><em>Planned</em></button><button type="button" class="strategy-choice" data-strategy="long" aria-pressed="false"><span>↑</span><div><strong>Long direction</strong><small>Trade upward price moves</small></div><em>Planned</em></button><button type="button" class="strategy-choice" data-strategy="short" aria-pressed="false"><span>↓</span><div><strong>Short selling</strong><small>Separate strategy, additional risk controls required</small></div><em>Unavailable</em></button><button type="button" class="strategy-choice" data-strategy="vacation" aria-pressed="false"><span>✈</span><div><strong>Vacation mode</strong><small>Proposed pause-and-protect mode; no automatic safe returns</small></div><em>Planned</em></button></div><p class="strategy-feedback" id="strategyFeedback" aria-live="polite">Current server-side trading rules are unchanged. Strategy preferences shown here are not applied to execution.</p></section><section class="panel hidden" id="about"><h2>About EDGE Apex</h2><p class="muted">Installable private web app, v1.9.0. Uses the existing FastAPI backend and token-protected discovery endpoint. Apex AI uses configured server-side AI. Experimental paper trading requires server authorization.</p><p class="muted">On iPhone Safari: Share → Add to Home Screen.</p></section></main><nav class="foot" aria-label="Main navigation"><button class="active" data-view="brokerAccount"><span class="icon">▤</span>Broker</button><button data-view="research"><span class="icon">✦</span>Apex AI</button><button data-view="strategies"><span class="icon">☷</span>Strategies</button></nav><script>
 (()=>{'use strict';let token='';const $=id=>document.getElementById(id);const status=$('scanStatus');let lastScan=null;const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const showView=id=>{if(id==='brokerAccount'&&token){void loadBroker();void loadBrokerActivity();void loadPaperOutcomes();void loadPaperPerformance();}if(id==='research'&&token){void refreshApexBrief();void refreshApexTradePlans();void refreshApexDecisionLedger();void loadPaperPerformance();}document.querySelectorAll('[data-view]').forEach(x=>x.classList.toggle('active',x.dataset.view===id));['connection','research','about','brokerAccount','strategies'].forEach(name=>$(name).classList.toggle('hidden',name!==id));const active=$(id);if(active){active.classList.remove('apex-view-enter');void active.offsetWidth;active.classList.add('apex-view-enter')}window.scrollTo({top:0,behavior:'smooth'})};$('apexBriefAction').addEventListener('click',()=>{if(!token){showView('connection');return}showView('research');void refreshApexBrief(true);void refreshApexTradePlans(true);void refreshApexDecisionLedger(true)});$('apexResearchAction').addEventListener('click',()=>showView('research'));function organizeApexResearch(){const host=$('research');for(const item of [{id:'overview',title:'Stock discovery · advanced'},{id:'crypto',title:'Crypto markets & charts'},{id:'sentinel',title:'Signals, catalysts & diagnostics'}]){const section=$(item.id);if(!section)continue;section.classList.remove('hidden');const details=document.createElement('details');details.className='apex-research-drawer';const summary=document.createElement('summary');summary.textContent=item.title;details.appendChild(summary);details.appendChild(section);host.appendChild(details)}}
 organizeApexResearch();
+// Three focused views replace the original stack of research panels.
+// The existing DOM nodes (and their IDs/refresh handlers) are retained.
+function showApexShell(mode, focusQuestion=false){
+  const available=['home','markets','chat'];
+  if(!available.includes(mode))mode='home';
+  document.querySelectorAll('[data-apex-mode]').forEach(button=>{
+    const on=button.dataset.apexMode===mode;
+    button.setAttribute('aria-selected',String(on));
+    button.tabIndex=on?0:-1;
+  });
+  document.querySelectorAll('[data-apex-pane]').forEach(panel=>{panel.hidden=panel.dataset.apexPane!==mode});
+  if(focusQuestion&&mode==='chat')$('apexQuestion').focus();
+}
+function setupApexShell(){
+  const host=$('research'),home=$('apexHomePane'),markets=$('apexMarketsPane');
+  const chat=$('apexChatPane'),advanced=$('apexDepthContents');
+  const brief=host.querySelector('.apex-auto-brief');
+  const assistant=host.querySelector('.apex-assistant');
+  if(!brief||!assistant)return;
+  const decision=brief.querySelector('section.apex-plan-panel');
+  const plan=brief.querySelector('div.apex-plan-panel');
+  const coverage=brief.querySelector('details.apex-plan-details');
+  const statistics=brief.querySelector('.apex-signal-summary');
+  const oldFlow=brief.querySelector('.apex-plan-flow');
+  const feed=$('apexSignalFeed');
+  const footerNote=plan&&plan.nextElementSibling;
+  // The brief itself becomes a clear, single-sentence summary.
+  const headline=document.createElement('p');
+  headline.id='apexPrimaryTakeaway';
+  headline.className='apex-home-takeaway';
+  headline.textContent='Apex is checking its latest saved research.';
+  const title=brief.querySelector('.sectionhead');
+  title.after(headline);
+  const source=document.createElement('details');
+  source.className='apex-source-disclosure';
+  const sourceSummary=document.createElement('summary');
+  sourceSummary.textContent='Source times and detailed briefing  ▾';
+  source.append(sourceSummary,$('apexAutoBrief'),$('apexBriefUpdated'));
+  brief.appendChild(source);
+  home.prepend(brief);
+  [statistics,feed,decision].forEach(node=>{if(node)markets.insertBefore(node,$('apexDepthVault'))});
+  [coverage,oldFlow,plan,footerNote].forEach(node=>{if(node)advanced.appendChild(node)});
+  const lab=host.querySelector('.apex-research-tools');
+  if(lab)advanced.appendChild(lab);
+  Array.from(host.querySelectorAll(':scope > .apex-research-drawer')).forEach(node=>advanced.appendChild(node));
+  chat.appendChild(assistant);
+  showApexShell('home');
+}
+setupApexShell();
+document.querySelectorAll('[data-apex-mode]').forEach(button=>{
+  button.addEventListener('click',()=>showApexShell(button.dataset.apexMode));
+  button.addEventListener('keydown',event=>{
+    if(!['ArrowRight','ArrowLeft','Home','End'].includes(event.key))return;
+    event.preventDefault();
+    const names=['home','markets','chat'],index=names.indexOf(button.dataset.apexMode);
+    const next=event.key==='Home'?0:event.key==='End'?2:(index+(event.key==='ArrowRight'?1:2))%3;
+    showApexShell(names[next]);document.querySelector('[data-apex-mode="'+names[next]+'"]').focus();
+  });
+});
+$('apexHomeExplore').addEventListener('click',()=>showApexShell('markets'));
+$('apexHomeAsk').addEventListener('click',()=>showApexShell('chat',true));
+$('apexDecisionCards').addEventListener('click',event=>{
+  const button=event.target.closest('[data-apex-investigate]');
+  if(!button)return;
+  const symbol=button.dataset.apexInvestigate;
+  if(!/^[A-Z]{1,5}(?:[.-][A-Z])?$/.test(symbol))return;
+  showApexShell('chat');
+  askApex('Explain the latest public evidence and reasons for Apex watching '+symbol+'. What data is missing or conflicting?');
+});
+
+// Coinbase-like progressive disclosure for a paper-only broker.
+// Group existing sections under summaries, retaining all live ID bindings.
+function setupBrokerShell(){
+  const broker=$('brokerAccount');
+  const findHeading=label=>Array.from(broker.children).find(node=>
+    node.classList.contains('sectionhead')&&node.querySelector('h3')?.textContent.trim()===label);
+  function group(start,stop,id,label){
+    if(!start)return;
+    const nodes=[];
+    for(let node=start;node&&node!==stop&&nodes.length<60;node=node.nextElementSibling)nodes.push(node);
+    if(nodes.length===60||!nodes.length)throw Error('Invalid broker grouping for '+id);
+    const panel=document.createElement('details');
+    panel.id=id;panel.className='broker-subsection';
+    const summary=document.createElement('summary');
+    summary.textContent=label;
+    const body=document.createElement('div');
+    body.className='broker-section-body';
+    panel.append(summary,body);
+    broker.insertBefore(panel,start);
+    nodes.forEach(node=>body.appendChild(node));
+  }
+  const safety=Array.from(broker.children).find(node=>
+    node.tagName==='H3'&&node.textContent.trim()==='Automation readiness');
+  group(safety,null,'brokerSafetyDetails','Automation readiness · 6 verification checks');
+  const performance=findHeading('Performance intelligence');
+  group(performance,$('brokerSafetyDetails'),'brokerPerformanceDetails','Performance journal');
+  const activity=findHeading('Execution feed');
+  group(activity,$('brokerPerformanceDetails'),'brokerActivityDetails','Activity & fills');
+  group($('brokerPositions'),$('brokerActivityDetails'),'brokerHoldingsDetails','Positions & orders');
+  document.querySelectorAll('[data-broker-jump]').forEach(button=>button.addEventListener('click',()=>{
+    const target=$(button.dataset.brokerJump);
+    if(!target)return;
+    target.open=true;
+    target.scrollIntoView({behavior:'smooth',block:'start'});
+    if(target.id==='brokerSafetyDetails')void loadBrokerReadiness();
+  }));
+}
+setupBrokerShell();
 $('apexSettings').addEventListener('click',()=>showView('connection'));
 document.querySelectorAll('[data-strategy]').forEach(btn=>btn.addEventListener('click',()=>{const chosen=btn.getAttribute('aria-pressed')!=='true';btn.setAttribute('aria-pressed',String(chosen));btn.classList.toggle('chosen',chosen);$('strategyFeedback').textContent=(chosen?'Selected ':'Deselected ')+btn.querySelector('strong').textContent+' as a design preference only. This does not alter server trading behavior or broker orders.'}));
 let apexTradePlansLast=0,apexTradePlansPending=false;
