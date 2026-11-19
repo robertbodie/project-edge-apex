@@ -97,8 +97,8 @@ async def discover_liquidity(
 ):
     """Two-stage research scan: IEX snapshots first, historical candles second.
 
-    The scheduled cycle rotates its initial alphabetic page instead of
-    repeatedly examining the same pages. Any single scan is still limited
+    The scheduled cycle rotates its initial alphabetic page and its
+    intra-page row window after each directory pass. A single scan is still limited
     to four directory pages, at most 120 IEX snapshots and 24 history calls.
     Existing /discover remains unchanged for comparison and rollback.
     """
@@ -153,12 +153,18 @@ async def discover_liquidity(
                 section.append(symbol)
         eligible_pages.append(section)
 
-    # Fairly sample across the separated directory pages.
+    # Rotate within each sampled page after a full directory pass. Without
+    # this, every scan selects the first ~30 symbols in each alphabetic page
+    # and never considers the rest, even when the starting page rotates.
+    row_shift = (
+        ((cycle_index // total_pages) * (MAX_SNAPSHOT_SYMBOLS // PAGE_COUNT)) % PAGE_SIZE
+        if cycle_index is not None else 0
+    )
     pool = []
     for row in range(max((len(s) for s in eligible_pages), default=0)):
         for section in eligible_pages:
             if row < len(section):
-                pool.append(section[row])
+                pool.append(section[(row + row_shift) % len(section)])
             if len(pool) >= MAX_SNAPSHOT_SYMBOLS:
                 break
         if len(pool) >= MAX_SNAPSHOT_SYMBOLS:
@@ -233,6 +239,7 @@ async def discover_liquidity(
         "total_eligible": total, "directory_records_examined": records_examined,
         "directory_pages_total": total_pages,
         "rotation_cycle": cycle_index, "rotation_start_offset": offset,
+        "rotation_row_shift": row_shift,
         "analyzed_symbols": [x["symbol"] for x in analyzed],
         "sampled_page_offsets": offsets, "snapshot_symbols_requested": len(pool),
         "snapshot_symbols_passing_prefilter": len(eligible),
