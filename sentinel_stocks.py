@@ -167,7 +167,9 @@ def scan_diagnostics(payload):
         if isinstance(reason, str) and reason in (
             "groq_key_not_configured", "groq_authentication_failed",
             "groq_rate_limit_or_quota", "groq_provider_http_error",
-            "groq_response_invalid", "groq_network_or_timeout"):
+            "groq_response_invalid", "groq_network_or_timeout",
+            "groq_bad_request", "groq_model_or_endpoint_not_found",
+            "groq_provider_unavailable"):
             ai_failures[reason] = ai_failures.get(reason, 0) + 1
     return {"candidates":len(candidates),"sec_candidates_checked":sec_checked,
             "ai_briefs_generated":ai_generated,"ai_fallback_reasons":ai_failures,"form4_documents_checked":documents,
