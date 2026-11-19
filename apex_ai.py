@@ -155,6 +155,28 @@ def requested_technical_pair(question):
     return None
 
 
+
+def contextual_question(message, history):
+    """Carry forward only an explicit recent supported ticker for technical follow-ups."""
+    if any(re.search(r"\\b" + re.escape(alias) + r"\\b", message, re.I)
+           for aliases in PAIR_ALIASES.values() for alias in aliases):
+        return message
+    followup = re.search(
+        r"\\b(what (?:would|could|should)|why|how|explain|outlook|"
+        r"change|reversal|recover|bounce|momentum|rsi|macd|ema|atr|"
+        r"trend|indicator|support|resistance|next|watch)\\b", message, re.I)
+    if not followup:
+        return message
+    for turn in reversed(history[-8:]):
+        if turn.role != "user":
+            continue
+        for pair, aliases in PAIR_ALIASES.items():
+            if any(re.search(r"\\b" + re.escape(alias) + r"\\b", turn.content, re.I)
+                   for alias in aliases):
+                return message + " [Follow-up asset context: " + pair + "; use newly verified data only.]"
+    return message
+
+
 def compact_technical(payload):
     """Allowlist calculated values, never pass arbitrary provider/user text."""
     fields = ("latest_close", "sma20", "sma50", "rsi14", "atr14",
@@ -224,8 +246,9 @@ async def chat(request: ChatRequest):
         raise HTTPException(503, "AI model configuration is invalid")
     # Never forward browser-supplied market numbers to the model as facts.
     import json
-    snapshot, research_status = await get_verified_research(request.message)
-    technical_snapshot, technical_status = await get_verified_technical(request.message)
+    context_question = contextual_question(request.message, request.history)
+    snapshot, research_status = await get_verified_research(context_question)
+    technical_snapshot, technical_status = await get_verified_technical(context_question)
     messages = [{"role": "system", "content": SYSTEM}]
     if snapshot:
         messages.append({"role": "system", "content": "Server-fetched Coinbase Exchange hourly market observations (not trade signals): " + json.dumps(snapshot)})
