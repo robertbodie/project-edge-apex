@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from technical_analysis import analyze_bars, _atr
 from trade_plans import build_breakout_plan
+from historical_breakout_simulation import backtest_breakouts
 from opportunity_scoring import score_opportunities
 
 log = logging.getLogger("edge-apex.market-data")
@@ -336,4 +337,37 @@ async def stock_trade_plan(
         "hypothetical_equity": hypothetical_equity,
         "plan": plan.to_dict(),
         "caveat": "Illustrative plan only. No proven edge, execution, slippage allowance or broker authorization.",
+    }
+
+
+@router.get("/breakout-backtest")
+async def stock_breakout_backtest(
+    symbol: str = Query(..., min_length=1, max_length=32),
+    limit: int = Query(500, ge=100, le=500),
+):
+    """Read-only historical breakout research from actual Alpaca daily candles.
+
+    No order execution, broker access beyond the existing market-data reader,
+    strategy optimization, or guarantee of profitability.
+    """
+    result = await bars(symbol=symbol, timeframe="1Day", limit=limit, end=None)
+    candles = result["bars"]
+    if len(candles) < 100:
+        raise HTTPException(422, "At least 100 historical daily candles required")
+    latest_stamp = dt.datetime.fromisoformat(candles[-1]["timestamp"])
+    if dt.datetime.now(UTC) - latest_stamp > dt.timedelta(days=7):
+        raise HTTPException(503, "Historical candles stale; backtest unavailable")
+    try:
+        report = backtest_breakouts(candles)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {
+        "symbol": result["symbol"], "timeframe": "1Day",
+        "data_source": "Alpaca IEX historical daily bars",
+        "historical_bar_count": len(candles),
+        "first_bar": candles[0]["timestamp"],
+        "last_bar": candles[-1]["timestamp"],
+        "read_only": True, "trading_enabled": False,
+        **report,
+        "note": "Research-only simulation. Historical screens are not a prediction or authorization to trade.",
     }
