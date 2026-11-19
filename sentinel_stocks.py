@@ -137,3 +137,36 @@ def latest_stock_scan():
     except Exception:
         log.exception("Stored stock scan unavailable")
         raise HTTPException(503, "Stored stock scan unavailable")
+
+def scan_diagnostics(payload):
+    """Summarize persisted scan evidence without exposing credentials or raw filing bodies."""
+    candidates = payload.get("candidates", []) if isinstance(payload, dict) else []
+    if not isinstance(candidates, list):
+        candidates = []
+    sec_checked = sum(isinstance(c, dict) and isinstance(c.get("sec_research"), dict)
+                      and c["sec_research"].get("status") != "unavailable"
+                      for c in candidates)
+    ai_generated = sum(isinstance(c, dict) and isinstance(c.get("research_brief"), dict)
+                       and c["research_brief"].get("status") == "ai_generated_unverified_interpretation"
+                       for c in candidates)
+    documents = sum(int(c.get("insider_intelligence", {}).get("documents_checked", 0) or 0)
+                    for c in candidates if isinstance(c, dict) and isinstance(c.get("insider_intelligence"), dict))
+    failed = sum(int(c.get("insider_intelligence", {}).get("documents_unavailable", 0) or 0)
+                 for c in candidates if isinstance(c, dict) and isinstance(c.get("insider_intelligence"), dict))
+    verified = sum(len(c.get("insider_intelligence", {}).get("verified_transactions", []))
+                   for c in candidates if isinstance(c, dict) and isinstance(c.get("insider_intelligence"), dict)
+                   and isinstance(c["insider_intelligence"].get("verified_transactions"), list))
+    return {"candidates":len(candidates),"sec_candidates_checked":sec_checked,
+            "ai_briefs_generated":ai_generated,"form4_documents_checked":documents,
+            "form4_documents_unavailable":failed,"verified_insider_transactions":verified,
+            "research_only":True,"trading_enabled":False}
+
+@router.get("/stocks/diagnostics")
+def stock_scan_diagnostics():
+    """Report the last persisted scan's actual enrichment coverage, not a live health claim."""
+    latest = latest_stock_scan()
+    if latest.get("status") == "no_scans":
+        return {"status":"no_scans","diagnostics":scan_diagnostics(latest)}
+    return {"status":"stale" if latest["stale"] else "saved_scan",
+            "run_id":latest["run_id"],"recorded_at":latest["recorded_at"],
+            "diagnostics":scan_diagnostics(latest)}
