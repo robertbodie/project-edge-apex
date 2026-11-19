@@ -156,8 +156,21 @@ def scan_diagnostics(payload):
     verified = sum(len(c.get("insider_intelligence", {}).get("verified_transactions", []))
                    for c in candidates if isinstance(c, dict) and isinstance(c.get("insider_intelligence"), dict)
                    and isinstance(c["insider_intelligence"].get("verified_transactions"), list))
+    ai_failures = {}
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        brief = candidate.get("research_brief")
+        if not isinstance(brief, dict):
+            continue
+        reason = brief.get("failure_reason")
+        if isinstance(reason, str) and reason in (
+            "groq_key_not_configured", "groq_authentication_failed",
+            "groq_rate_limit_or_quota", "groq_provider_http_error",
+            "groq_response_invalid", "groq_network_or_timeout"):
+            ai_failures[reason] = ai_failures.get(reason, 0) + 1
     return {"candidates":len(candidates),"sec_candidates_checked":sec_checked,
-            "ai_briefs_generated":ai_generated,"form4_documents_checked":documents,
+            "ai_briefs_generated":ai_generated,"ai_fallback_reasons":ai_failures,"form4_documents_checked":documents,
             "form4_documents_unavailable":failed,"verified_insider_transactions":verified,
             "research_only":True,"trading_enabled":False}
 
