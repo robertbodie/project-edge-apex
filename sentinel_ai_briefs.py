@@ -64,6 +64,7 @@ async def enrich_with_ai(payload, *, max_briefs=3, client_factory=httpx.AsyncCli
             continue
         candidate["research_brief"] = fallback_brief(evidence)
         if not key:
+            candidate["research_brief"]["failure_reason"] = "groq_key_not_configured"
             continue
         prompt = (
             "Write a short, cautious stock research brief from the JSON evidence only. "
@@ -95,6 +96,16 @@ async def enrich_with_ai(payload, *, max_briefs=3, client_factory=httpx.AsyncCli
                 "provider": "Groq", "model": model,
                 "summary": raw["summary"], "potential_drivers": raw["potential_drivers"],
                 "risks": raw["risks"], "evidence": evidence, "trading_enabled": False}
+        except (httpx.HTTPStatusError) as exc:
+            code = exc.response.status_code
+            candidate["research_brief"]["failure_reason"] = (
+                "groq_authentication_failed" if code in (401, 403)
+                else "groq_rate_limit_or_quota" if code == 429
+                else "groq_provider_http_error")
+            log.warning("Groq research HTTP status %s for %s", code, evidence["symbol"])
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+            candidate["research_brief"]["failure_reason"] = (
+                "groq_response_invalid" if isinstance(exc, (ValueError, KeyError, IndexError, TypeError))
+                else "groq_network_or_timeout")
             log.warning("Groq stock brief unavailable for %s: %s", evidence["symbol"], type(exc).__name__)
     return payload
