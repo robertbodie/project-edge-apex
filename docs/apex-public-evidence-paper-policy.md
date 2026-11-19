@@ -110,3 +110,33 @@ P&L or automatically resubmitted. This feature makes no changes to the
 paper-execution authorization flags, bracket risk controls or live-trading
 permissions. The next gate requires durable fill/event history and rigorous
 performance analysis before any strategy quality claim.
+
+## Durable paper performance journal and descriptive analysis
+
+A separate PostgreSQL table `paper_verified_bracket_journal` stores only completed,
+unambiguously broker-matched EDGE paper long brackets; the original
+`paper_trade_journal` remains hypothetical/manual and is never joined with
+these verified broker records. Each first-observed client order ID is saved
+once, with broker order ID, symbol, fully matched entry/exit quantity, average
+fill prices and gross bracket difference. Duplicate captures are idempotent.
+A contradictory later broker snapshot raises a reconciliation error instead
+of overwriting settled journal history.
+
+`POST /api/paper-autopilot/performance/sync` is token-authorized and reads
+the existing paper brokerage and order claims; the only writes are to the
+performance journal in PostgreSQL. It does **not** create, edit, or cancel
+any broker order. `GET /api/paper-autopilot/performance` reads the durable
+journal, reporting a bounded set of recent rows alongside cumulative descriptive
+gross sample counts, win/loss/breakeven, gross win rate, average gross P&L and
+gross profit factor (unavailable if no loss observation). The broker dashboard
+and Apex AI evidence panel refresh when open; a separate scheduled GitHub
+Actions workflow provides background collection using existing configured EDGE
+secrets, if enabled. No data predating observed broker matches is guaranteed.
+
+This is *not* net realized account P&L or risk-adjusted performance. Quotes,
+fees, financing, manual interventions and transactions outside matched
+brackets can be missing. The original planned risk, strategy version, full
+trade timestamps and out-of-sample cohorts are not yet reliably attributable,
+so R multiples, Sharpe, verified alpha, net P&L and strategy comparisons
+remain unavailable. The 100-trade preliminary review threshold is an
+engineering warning, never an automatic execution or live-trading approval.
