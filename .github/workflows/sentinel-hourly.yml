@@ -1,0 +1,56 @@
+name: Sentinel hourly research scan
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sentinel-hourly-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check scheduler configuration
+        env:
+          SENTINEL_API_URL: ${{ secrets.SENTINEL_API_URL }}
+          SENTINEL_EDGE_TOKEN: ${{ secrets.SENTINEL_EDGE_TOKEN }}
+        run: |
+          if [ -z "$SENTINEL_API_URL" ] || [ -z "$SENTINEL_EDGE_TOKEN" ]; then
+            echo "::error::Configure SENTINEL_API_URL and SENTINEL_EDGE_TOKEN repository secrets."
+            exit 1
+          fi
+          case "$SENTINEL_API_URL" in
+            https://*) ;;
+            *) echo "::error::SENTINEL_API_URL must be HTTPS."; exit 1 ;;
+          esac
+      - name: Run authenticated Sentinel scan
+        env:
+          SENTINEL_API_URL: ${{ secrets.SENTINEL_API_URL }}
+          SENTINEL_EDGE_TOKEN: ${{ secrets.SENTINEL_EDGE_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Token is sent only in an HTTPS request header and is never printed.
+          curl --fail-with-body --silent --show-error --max-time 180 \
+            --retry 2 --retry-delay 10 --retry-all-errors \
+            --request POST \
+            --header "X-EDGE-TOKEN: $SENTINEL_EDGE_TOKEN" \
+            --header "Accept: application/json" \
+            --output /tmp/sentinel-response.json \
+            "$SENTINEL_API_URL/api/sentinel/run"
+          python3 - <<'PY'
+          import json
+          with open("/tmp/sentinel-response.json", encoding="utf-8") as file:
+              result = json.load(file)
+          if not isinstance(result.get("run_id"), int):
+              raise SystemExit("Sentinel response did not include a valid stored run")
+          print("Sentinel scan stored successfully; run ID:", result["run_id"])
+          print("Analyzed assets:", result.get("analyzed_count", "unknown"))
+          print("Trading enabled:", result.get("trading_enabled", "unknown"))
+          PY
