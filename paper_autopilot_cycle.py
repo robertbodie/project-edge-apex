@@ -62,12 +62,31 @@ async def run_paper_cycle(*, connection_factory=None, snapshot_reader=None,
         # Re-fetch broker state before EACH candidate, to account for
         # submissions earlier in this cycle and external orders.
         current=(snapshot_reader or paper_broker_snapshot)()
-        if current.get("account",{}).get("trading_blocked") is not False:
+        fresh_account=current.get("account")
+        if (not isinstance(fresh_account,dict)
+                or fresh_account.get("status")!="ACTIVE"
+                or fresh_account.get("trading_blocked") is not False):
             result["blocked_reasons"].append("broker_trading_blocked")
+            break
+        # Re-verify account cash flows and realized P/L for every order.
+        # A single verified snapshot at cycle start is not sufficient if an
+        # earlier order, fill, deposit or withdrawal changes account risk.
+        fresh_flows=cash_flow_verification()
+        if not isinstance(fresh_flows,dict) or fresh_flows.get("verified") is not True:
+            result["blocked_reasons"].append("cash_flows_unverified")
+            break
+        fresh_guard=evaluate_daily_equity_guard(
+            account=fresh_account,cash_flows_verified=True,
+            net_cash_flow=fresh_flows.get("net_cash_flow"))
+        if not fresh_guard.permitted:
+            result["blocked_reasons"].extend(fresh_guard.reasons)
+            break
+        if fresh_flows.get("realized_pnl_verified") is not True or fresh_flows.get("daily_realized_pnl") is None:
+            result["blocked_reasons"].append("daily_realized_pnl_unverified")
             break
         proposal=propose_paper_order(
             signal=signal,snapshot=current,paper_enabled=True,
-            strategy_validated=True,daily_realized_pnl=pnl,
+            strategy_validated=True,daily_realized_pnl=fresh_flows["daily_realized_pnl"],
             session_key=signal["signal_bar"]+":daily-breakout-v1")
         if not proposal.approved:
             result["orders"].append({"symbol":signal["symbol"],"status":"BLOCKED",
