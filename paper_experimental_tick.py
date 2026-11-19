@@ -56,8 +56,11 @@ async def experimental_paper_tick(*, connection_factory, scanner=None,
     if snapshot.get("clock",{}).get("is_open") is not True:
         return {"status":"MARKET_CLOSED","orders":[]}
     scan=await (scanner or scan_watchlist)()
+    candidates=scan.get("candidates",[])
+    if not isinstance(candidates,list):
+        return {"status":"SCAN_UNAVAILABLE","orders":[]}
     results=[]
-    for signal in scan.get("candidates",[]):
+    for signal in candidates:
         if signal.get("confirmed") is not True:
             continue
         signal=fresh_entry(signal,now=now)
@@ -91,4 +94,6 @@ async def experimental_paper_tick(*, connection_factory, scanner=None,
         results.append({"symbol":signal["symbol"],"status":outcome.status,
                         "broker_order_id":outcome.broker_order_id})
     return {"status":"EXPERIMENTAL_PAPER","orders":results,
+            "scanned_count":len(candidates),
+            "confirmed_count":sum(isinstance(x,dict) and x.get("confirmed") is True for x in candidates),
             "strategy_validated":False,"paper_only":True}

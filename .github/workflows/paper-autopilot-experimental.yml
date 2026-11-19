@@ -1,11 +1,16 @@
 name: EDGE paper execution tick
 on:
   schedule:
-    - cron: '15 15 * * 1-5'
-    - cron: '15 18 * * 1-5'
+    # Every 30 minutes, 14:00-21:00 UTC. The backend enforces
+    # 10:00-15:30 America/New_York plus the Alpaca market clock.
+    # UTC coverage handles both US daylight and standard time.
+    - cron: '0,30 14-21 * * 1-5'
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: edge-paper-experimental-tick
+  cancel-in-progress: false
 jobs:
   tick:
     runs-on: ubuntu-latest
@@ -36,4 +41,4 @@ jobs:
             "$EDGE_AUTOPILOT_URL/api/paper-autopilot/experimental-tick")
           echo "Paper tick HTTP status: $code"
           test "$code" = 200 || { echo 'Paper endpoint unavailable; confirm latest deployment includes experimental-tick. No credentials printed.'; exit 1; }
-          python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d.get("status") in ("DISABLED","BLOCKED_NO_TRANSFER_ATTESTATION","OUTSIDE_ENTRY_WINDOW","INVALID_BROKER_SNAPSHOT","ACCOUNT_BLOCKED","EQUITY_DRAWDOWN_GUARD","EQUITY_UNAVAILABLE","MARKET_CLOSED","EXPERIMENTAL_PAPER"),"Unexpected paper tick response"; print("Paper tick:",d["status"]); print("Order outcomes:",[(x.get("symbol"),x.get("status")) for x in d.get("orders",[])])' "$response_file"
+          python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d.get("status") in ("DISABLED","BLOCKED_NO_TRANSFER_ATTESTATION","OUTSIDE_ENTRY_WINDOW","INVALID_BROKER_SNAPSHOT","ACCOUNT_BLOCKED","EQUITY_DRAWDOWN_GUARD","EQUITY_UNAVAILABLE","MARKET_CLOSED","SCAN_UNAVAILABLE","EXPERIMENTAL_PAPER"),"Unexpected paper tick response"; print("Paper tick:",d["status"]); print("Scanned:",d.get("scanned_count","not reported"),"Confirmed:",d.get("confirmed_count","not reported")); print("Order outcomes:",[(x.get("symbol"),x.get("status")) for x in d.get("orders",[])])' "$response_file"
