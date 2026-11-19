@@ -58,6 +58,7 @@ def summarize(payload):
         "coverage": {
             "rotation_cycle": payload.get("rotation_cycle"),
             "rotation_start_offset": payload.get("rotation_start_offset"),
+            "rotation_row_shift": payload.get("rotation_row_shift"),
             "sampled_page_offsets": payload.get("sampled_page_offsets", []),
             "directory_pages_total": payload.get("directory_pages_total"),
             "eligible_universe_count": payload.get("total_eligible"),
