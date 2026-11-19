@@ -93,21 +93,37 @@ async def discover_liquidity(
     limit: int = Query(12, ge=1, le=24),
     offset: int = Query(0, ge=0),
     include_no_setup: bool = Query(False),
+    cycle_index: int | None = Query(None, ge=0),
 ):
     """Two-stage research scan: IEX snapshots first, historical candles second.
 
-    This samples four directory pages, not the full market. Existing /discover
-    remains unchanged for comparison and rollback.
+    The scheduled cycle rotates its initial alphabetic page instead of
+    repeatedly examining the same pages. Any single scan is still limited
+    to four directory pages, at most 120 IEX snapshots and 24 history calls.
+    Existing /discover remains unchanged for comparison and rollback.
     """
-    first = await market_universe(limit=PAGE_SIZE, offset=offset)
+    if cycle_index is not None and (type(cycle_index) is not int or cycle_index < 0):
+        raise HTTPException(422, "Invalid scan cycle index")
+    # An ordinary interactive request keeps its explicit offset. A scheduled
+    # scan starts at directory page zero only to discover the current universe
+    # size, then rotates its actual sampled origin through all eligible pages.
+    first = await market_universe(
+        limit=PAGE_SIZE, offset=0 if cycle_index is not None else offset)
     total = first.get("total_eligible")
-    if not isinstance(total, int) or total <= 0:
+    if type(total) is not int or total <= 0:
         raise HTTPException(502, "Invalid eligible universe")
-    if offset >= total:
+    if cycle_index is None and offset >= total:
         raise HTTPException(422, "Offset exceeds eligible universe")
     total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+    if cycle_index is not None:
+        offset = (cycle_index % total_pages) * PAGE_SIZE
+        if offset:
+            first = await market_universe(limit=PAGE_SIZE, offset=offset)
     stride = max(1, total_pages // PAGE_COUNT)
-    offsets = list(dict.fromkeys([offset] + [((offset // PAGE_SIZE + i * stride) % total_pages) * PAGE_SIZE for i in range(1, PAGE_COUNT)]))
+    offsets = list(dict.fromkeys([offset] + [
+        ((offset // PAGE_SIZE + i * stride) % total_pages) * PAGE_SIZE
+        for i in range(1, PAGE_COUNT)
+    ]))
     pages = [first]
     for page_offset in offsets[1:]:
         pages.append(await market_universe(limit=PAGE_SIZE, offset=page_offset))
@@ -209,6 +225,9 @@ async def discover_liquidity(
         "version": VERSION, "status": "complete" if len(analyzed) >= limit else "partial",
         "provider": "alpaca", "snapshot_feed": "iex", "historical_feed": "iex",
         "total_eligible": total, "directory_records_examined": records_examined,
+        "directory_pages_total": total_pages,
+        "rotation_cycle": cycle_index, "rotation_start_offset": offset,
+        "analyzed_symbols": [x["symbol"] for x in analyzed],
         "sampled_page_offsets": offsets, "snapshot_symbols_requested": len(pool),
         "snapshot_symbols_passing_prefilter": len(eligible),
         "history_requests_attempted": attempts, "history_request_budget": MAX_HISTORY_REQUESTS,
