@@ -87,6 +87,13 @@ def coverage_report(rows, *, now=None):
             "unique_history_symbols_24h": None,
             "history_analyses_24h": None,
             "snapshot_symbols_requested_24h": None,
+            "unique_snapshots_received_24h": None,
+            "snapshot_response_coverage_pct_24h": None,
+            "broad_universe_count": None,
+            "prefilter_passes_24h": None,
+            "last_scan_snapshot_requested": None,
+            "last_scan_snapshot_received": None,
+            "last_scan_prefilter_valid": None,
             "provider_data_verified": False,
             "scope": "sampled_rolling_directory_not_market_wide",
         }
@@ -97,6 +104,10 @@ def coverage_report(rows, *, now=None):
     total_pages = _nonnegative(last_coverage.get("directory_pages_total"), 5000)
     pages = set()
     analyzed = set()
+    snapshots_observed = set()
+    broad_universe_sizes = set()
+    broad_scan_count = 0
+    prefilter_passes = 0
     history_total = 0
     snapshot_total = 0
     records_with_metadata = 0
@@ -115,6 +126,20 @@ def coverage_report(rows, *, now=None):
             for symbol in names[:24]:
                 if isinstance(symbol, str) and SYMBOL.fullmatch(symbol):
                     analyzed.add(symbol)
+        if payload.get("discovery_mode") == "1.6.0":
+            broad_scan_count += 1
+            size = _nonnegative(coverage.get("eligible_universe_count"), 50000)
+            if size is not None and size > 0:
+                broad_universe_sizes.add(size)
+            else:
+                broad_universe_sizes.add(None)
+            observed_symbols = coverage.get("snapshot_symbols_observed")
+            if isinstance(observed_symbols, list):
+                for symbol in observed_symbols[:500]:
+                    if isinstance(symbol, str) and SYMBOL.fullmatch(symbol):
+                        snapshots_observed.add(symbol)
+            passed = _nonnegative(coverage.get("snapshot_valid_prefilter_count"), 500)
+            prefilter_passes += passed or 0
         value = _nonnegative(coverage.get("analyzed_count"))
         history_total += value or 0
         requested = _nonnegative(coverage.get("snapshot_symbols_requested"))
@@ -129,6 +154,16 @@ def coverage_report(rows, *, now=None):
         page_coverage = None
     else:
         page_coverage = round(100 * len(pages)/total_pages, 1)
+    broad_universe = next(iter(broad_universe_sizes)) if (
+        broad_scan_count and len(broad_universe_sizes) == 1
+        and None not in broad_universe_sizes
+    ) else None
+    # A rolling snapshot view is not the same as the tradable market feed.
+    # Show a ratio only when every broad run's directory denominator agrees.
+    broad_pct = round(100*len(snapshots_observed)/broad_universe, 1) if (
+        broad_universe is not None and len(snapshots_observed) <= broad_universe
+    ) else None
+    last_broad = newest_payload.get("discovery_mode") == "1.6.0"
     return {
         "status": "fresh" if age_minutes <= 45 else "stale",
         "last_scan_at": newest_time.isoformat(),
@@ -142,9 +177,26 @@ def coverage_report(rows, *, now=None):
         "unique_history_symbols_24h": len(analyzed) if records_with_metadata else None,
         "history_analyses_24h": history_total if records_with_metadata else None,
         "snapshot_symbols_requested_24h": snapshot_total if records_with_metadata else None,
+        "unique_snapshots_received_24h": len(snapshots_observed) if broad_scan_count else None,
+        "snapshot_response_coverage_pct_24h": broad_pct,
+        "broad_universe_count": broad_universe,
+        "prefilter_passes_24h": prefilter_passes if broad_scan_count else None,
+        "broad_scans_recorded_24h": broad_scan_count,
+        "last_scan_snapshot_requested": (
+            _nonnegative(last_coverage.get("snapshot_symbols_requested"), 500)
+            if last_broad else None),
+        "last_scan_snapshot_received": (
+            _nonnegative(last_coverage.get("snapshot_symbols_received"), 500)
+            if last_broad else None),
+        "last_scan_prefilter_valid": (
+            _nonnegative(last_coverage.get("snapshot_valid_prefilter_count"), 500)
+            if last_broad else None),
         "provider_data_verified": records_with_metadata > 0,
         "scope": "sampled_rolling_directory_not_market_wide",
         "note": (
+            "Snapshot-received counts require returned provider records; "
+            "market directory size is not a promise of price-feed coverage. "
+            "Snapshot rank is heuristic, not a prediction. "
             "Directory pages touched are not stocks fully analyzed. "
             "Daily-history analyses are counted only after valid market bars. "
             "Snapshot counts are requested, not confirmed accessible. "

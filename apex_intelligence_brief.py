@@ -55,7 +55,13 @@ def _stock_record(row, now):
         transactions = insider.get("verified_transactions") or []
         if not isinstance(transactions, list):
             transactions = []
+        priority = item.get("prefilter_priority")
+        priority = priority if isinstance(priority, dict) else {}
+        score = priority.get("priority_points")
         candidates.append({
+            "prefilter_priority_points": score
+                if type(score) in (int,float) and 0 <= score <= 150 else None,
+            "prefilter_note": "Capped IEX snapshot heuristic, not forecast",
             "fundamentals_status": _safe_text(fundamental.get("status"), 40) or "not_checked",
             "news_status": _safe_text(news.get("status"), 40) or "not_checked",
             "news_headline_count": len(headlines),
@@ -84,7 +90,18 @@ def _stock_record(row, now):
         "analyzed_count": payload.get("analyzed_count", 0),
         "candidate_count": payload.get("candidate_count", 0),
         "candidates": candidates,
-        "scope": "sampled_liquidity_discovery",
+        "scope": "rolling_broad_priority_screen"
+            if payload.get("discovery_mode") == "1.6.0"
+            else "sampled_liquidity_discovery",
+        "discovery_mode": payload.get("discovery_mode","legacy"),
+        "funnel": {
+            "snapshots_requested": (payload.get("coverage") or {}).get("snapshot_symbols_requested"),
+            "snapshots_received": (payload.get("coverage") or {}).get("snapshot_symbols_received"),
+            "snapshots_eligible": (payload.get("coverage") or {}).get("snapshot_valid_prefilter_count"),
+            "history_requests": (payload.get("coverage") or {}).get("history_requests_attempted"),
+            "historical_analyses": payload.get("analyzed_count",0),
+            "deep_enriched_candidates": len(candidates),
+        },
     }
 
 
@@ -132,7 +149,7 @@ def build_persisted_brief(stock_row=None, crypto_row=None, *, now=None,
     if fresh_stock:
         count = stock.get("candidate_count", 0)
         market_summary = (
-            f"The last saved stock discovery examined {stock['analyzed_count']} sampled symbols "
+            f"The last saved stock discovery fully analyzed {stock['analyzed_count']} sampled symbols "
             f"and flagged {count} research candidate(s). "
             "These are not confirmed breakout execution signals or approved orders."
         )

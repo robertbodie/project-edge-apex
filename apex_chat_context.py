@@ -102,6 +102,12 @@ def _safe_candidate(item):
         "news_coverage": _safe_string(item.get("news_status"), 40),
         "insider_filing_coverage": _safe_string(item.get("public_insider_status"), 40),
         "headline_count": _clean_int(item.get("news_headline_count")),
+        "snapshot_priority_points": (
+            item.get("prefilter_priority_points")
+            if type(item.get("prefilter_priority_points")) in (int,float)
+            and math.isfinite(item["prefilter_priority_points"])
+            and 0 <= item["prefilter_priority_points"] <= 150 else None
+        ),
     }
     headlines = item.get("recent_headlines")
     if isinstance(headlines, list):
@@ -154,12 +160,18 @@ def compact_saved_brief(data):
         "unique_history_symbols_24h": _clean_int(coverage.get("unique_history_symbols_24h")),
         "history_analyses_24h": _clean_int(coverage.get("history_analyses_24h")),
         "snapshot_symbols_requested_24h": _clean_int(coverage.get("snapshot_symbols_requested_24h")),
+        "unique_snapshots_received_24h": _clean_int(coverage.get("unique_snapshots_received_24h")),
+        "broad_universe_count": _clean_int(coverage.get("broad_universe_count")),
+        "prefilter_passes_24h": _clean_int(coverage.get("prefilter_passes_24h")),
+        "last_scan_snapshot_requested": _clean_int(coverage.get("last_scan_snapshot_requested")),
+        "last_scan_snapshot_received": _clean_int(coverage.get("last_scan_snapshot_received")),
+        "last_scan_prefilter_valid": _clean_int(coverage.get("last_scan_prefilter_valid")),
         "scope": "directory_pages_are_samples_not_full_market_analysis",
     }
     return {
         "source": "Stored Sentinel scans (not a live quote)",
         "generated_at": _safe_string(data.get("generated_at"), 50),
-        "scope": "sampled stocks and ten public hourly-crypto pairs, not entire market",
+        "scope": "rolling broad stock screening (up to 400/request window) plus ten public hourly-crypto pairs; not the entire market in a single scan",
         "stock": {
             "status": _safe_string(stocks.get("status"), 30),
             "last_scan_at": _safe_string(stocks.get("recorded_at"), 50),
@@ -167,6 +179,13 @@ def compact_saved_brief(data):
             "symbols_analyzed": _clean_int(stocks.get("analyzed_count")),
             "candidate_count": _clean_int(stocks.get("candidate_count")),
             "rolling_coverage_24h": safe_coverage,
+            "latest_analysis_funnel": {
+                "snapshot_requested": _clean_int((stocks.get("funnel") or {}).get("snapshots_requested")),
+                "snapshot_received": _clean_int((stocks.get("funnel") or {}).get("snapshots_received")),
+                "snapshot_prefilter_passed": _clean_int((stocks.get("funnel") or {}).get("snapshots_eligible")),
+                "history_attempted": _clean_int((stocks.get("funnel") or {}).get("history_requests")),
+                "historical_analyses": _clean_int((stocks.get("funnel") or {}).get("historical_analyses")),
+            },
             "candidates": candidates,
         },
         "crypto": {

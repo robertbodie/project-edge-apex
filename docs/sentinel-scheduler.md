@@ -104,3 +104,51 @@ not proof of an actual broker/data outage. Configure your repository's GitHub
 Actions failure notifications if you want them delivered proactively, and
 review both the failed health job and Render logs. Scheduled checks alone
 do not guarantee real-time availability.
+
+## Broad-market priority discovery funnel (v1.6)
+
+The backend now obtains the eligible active/tradable US-equity Alpaca asset
+directory in **one provider request**. This is directory enumeration, not
+proof that every listed stock has a timely IEX price history. The scheduled
+stock research job reserves the existing atomic cursor and screens **one
+contiguous rotating window of up to 400 standardized symbols per run**, with
+a maximum of 10 snapshot requests in chunks of 40 (up to 3 concurrent).
+With an unchanged universe, a sequence of `ceil(eligible/400)` successful
+window selections spans the entire eligible directory; individual provider
+responses can still be missing, delayed or incomplete.
+
+**Prioritization is explicitly heuristic, not expected profit**: an IEX
+snapshot must contain a reasonably recent timestamp, at least $5 daily
+reference price, and at least 50,000 reported IEX daily shares. An optional
+previous-day bar provides prior-close price movement and approximate
+relative exchange volume; daily price × observed volume is a capped
+turnover proxy. These bounded inputs assign a research queue priority
+only. The top candidates then undergo **at most 24 full-history requests**,
+and **up to 12 accepted technical assessments** using the existing 75-bar,
+20-day average-volume and breakout classification gates. After the deep
+technical stage, existing bounded SEC filing metadata, public Form 4
+analysis, issuer-reported financials, recent news headlines and Groq
+research summaries enrich only the research candidates.
+
+The resulting persisted scan explicitly records the eligibility count,
+directory window, provider snapshot requests vs received responses,
+snapshot-first-stage qualifiers, history attempts vs accepted technical
+analyses, and candidate/enrichment counts. The authenticated 24-hour
+`/api/sentinel/stocks/coverage` adds a **distinct snapshot-responding
+symbol** count and its percentage of the stable eligible directory, and
+shows an unknown percentage if the eligible directory size differs across
+runs. This is *observed* rolling provider response coverage, never a claim
+of complete market analysis or validated forecast accuracy. The Apex AI
+mobile dashboard displays a four-stage research funnel and conservative
+provenance notes.
+
+**Limitations:** Alpaca IEX is a partial exchange feed and daily volumes
+may be incomplete. The ranked shortlist is not live bid/ask information,
+a forecast, a promise of return, a signal approved for brokerage execution,
+or proof that news and insider filings were exhaustively reviewed. The
+existing 15-minute GitHub Actions schedule is best-effort; wide-screen
+results depend on Render, PostgreSQL, Alpaca credentials/entitlements,
+Groq and SEC availability. Background research cannot authorize a trade.
+The legacy `/api/breakout/discover-liquidity` endpoint remains available
+for comparison and rollback. Validate production after deployment by
+inspecting GitHub Actions stored scan results and the rolling coverage endpoint.

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query
 from sentinel_history import connection
 from liquidity_first_discovery import discover_liquidity
+from sentinel_broad_discovery import broad_priority_discovery
 from sentinel_filings import filings as lookup_filings
 from sentinel_ai_briefs import enrich_with_ai
 from sentinel_insiders import summarize_insider_filings
@@ -44,6 +45,7 @@ def summarize(payload):
             "conditions_met": x.get("conditions_met"),
             "conditions_total": x.get("conditions_total"),
             "existing_breakout_strategy": x.get("existing_breakout_strategy"),
+            "prefilter_priority": x.get("prefilter_priority"),
         })
     return {
         "candidates": items,
@@ -53,6 +55,8 @@ def summarize(payload):
         "provider": payload.get("provider", "alpaca"),
         "feed": payload.get("historical_feed", "iex"),
         "limitations": payload.get("limitations", []),
+        "discovery_mode": payload.get("version", "legacy"),
+        "prefilter_top": payload.get("prefilter_top", []),
         # Scan evidence: directory pages touched are not symbols technically
         # analyzed. The raw symbol list records only valid historical bars.
         "coverage": {
@@ -64,12 +68,20 @@ def summarize(payload):
             "eligible_universe_count": payload.get("total_eligible"),
             "directory_records_examined": payload.get("directory_records_examined"),
             "snapshot_symbols_requested": payload.get("snapshot_symbols_requested"),
+            "snapshot_symbols_received": payload.get("snapshot_symbols_received"),
+            "snapshot_symbols_observed": payload.get("snapshot_symbols_observed", []),
+            "snapshot_valid_prefilter_count": payload.get("snapshot_valid_prefilter_count"),
+            "snapshot_batch_failures": payload.get("snapshot_batch_failures"),
+            "snapshot_batches_attempted": payload.get("snapshot_batches_attempted"),
+            "rotation_group_count": payload.get("rotation_group_count"),
             "snapshot_symbols_passing_prefilter": payload.get("snapshot_symbols_passing_prefilter"),
             "history_requests_attempted": payload.get("history_requests_attempted"),
             "analyzed_count": payload.get("analyzed_count"),
             "analyzed_symbols": payload.get("analyzed_symbols", []),
             "provider_failures": payload.get("failure_count"),
             "history_request_budget": payload.get("history_request_budget"),
+            "prefilter_method": "capped_daily_iex_movement_relative_volume_and_dollar_volume_heuristic"
+                if payload.get("version") == "1.6.0" else "legacy",
         },
         "research_only": True, "trading_enabled": False,
     }
@@ -126,12 +138,11 @@ async def enrich_candidates(payload, *, lookup=lookup_filings, max_lookups=5):
 @router.post("/stocks/run")
 async def run_stock_scan():
     try:
-        # An atomic reservation advances even after an upstream failure.
-        # Each new attempt therefore samples a different alphabetic page.
+        # An atomic reservation advances even after upstream failure.
+        # Bulk directory discovery precedes a rotating 400-symbol snapshot
+        # window; 24 history calls and 12 full analyses remain hard limits.
         cycle = reserve_scan_cycle(connection)
-        result = await discover_liquidity(
-            limit=12, offset=0, include_no_setup=False, cycle_index=cycle
-        )
+        result = await broad_priority_discovery(cycle_index=cycle)
         payload = await enrich_candidates(summarize(result))
         payload = await enrich_insider_transactions(payload)
         payload = await enrich_fundamentals(payload)
@@ -149,6 +160,10 @@ async def run_stock_scan():
                 "rotation_start_offset": payload["coverage"]["rotation_start_offset"],
                 "directory_pages_total": payload["coverage"]["directory_pages_total"],
                 "history_requests_attempted": payload["coverage"]["history_requests_attempted"],
+                "snapshot_symbols_requested": payload["coverage"]["snapshot_symbols_requested"],
+                "snapshot_symbols_received": payload["coverage"]["snapshot_symbols_received"],
+                "snapshot_valid_prefilter_count": payload["coverage"]["snapshot_valid_prefilter_count"],
+                "discovery_mode": payload["discovery_mode"],
                 "trading_enabled": False}
     except Exception:
         log.exception("Background stock discovery failed")
@@ -186,7 +201,7 @@ def latest_stock_scan():
                     "research_only": True, "trading_enabled": False}
         age = (datetime.now(timezone.utc) - row["recorded_at"]).total_seconds()
         return {"run_id": row["id"], "recorded_at": row["recorded_at"].isoformat(),
-                "stale": age > 6 * 3600, **row["payload"]}
+                "stale": age > 45 * 60, **row["payload"]}
     except Exception:
         log.exception("Stored stock scan unavailable")
         raise HTTPException(503, "Stored stock scan unavailable")
