@@ -6,6 +6,7 @@ from sentinel_history import connection
 from liquidity_first_discovery import discover_liquidity
 from sentinel_filings import filings as lookup_filings
 from sentinel_ai_briefs import enrich_with_ai
+from sentinel_insiders import summarize_insider_filings
 
 router = APIRouter(prefix="/api/sentinel", tags=["sentinel"])
 log = logging.getLogger("edge-apex.sentinel-stocks")
@@ -87,10 +88,12 @@ async def enrich_candidates(payload, *, lookup=lookup_filings, max_lookups=5):
         try:
             result = await lookup(ticker=item["symbol"])
             item["sec_research"] = filing_brief(result)
+            item["insider_intelligence"] = summarize_insider_filings(item["sec_research"])
         except Exception:
             log.warning("SEC metadata unavailable for %s", item.get("symbol"))
             item["sec_research"] = {"status": "unavailable", "filings": [],
                                      "summary": "SEC research temporarily unavailable."}
+            item["insider_intelligence"] = summarize_insider_filings(item["sec_research"])
     return payload
 
 
