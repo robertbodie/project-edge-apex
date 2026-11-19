@@ -44,5 +44,9 @@ jobs:
           print("Candidates:", result.get("candidate_count"))
           print("Rotating directory origin:",result.get("rotation_start_offset"))
           print("Directory page count:",result.get("directory_pages_total"))
+          print("Broad snapshots requested:",result.get("snapshot_symbols_requested"))
+          print("Broad snapshots received:",result.get("snapshot_symbols_received"))
+          print("Snapshots passed first screen:",result.get("snapshot_valid_prefilter_count"))
+          print("Discovery version:",result.get("discovery_mode"))
           print("Daily history attempts:",result.get("history_requests_attempted"))
           PY
