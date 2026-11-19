@@ -14,7 +14,8 @@ from typing import Optional
 import httpx
 from fastapi import APIRouter, HTTPException, Query
 
-from technical_analysis import analyze_bars
+from technical_analysis import analyze_bars, _atr
+from trade_plans import build_breakout_plan
 from opportunity_scoring import score_opportunities
 
 log = logging.getLogger("edge-apex.market-data")
@@ -289,4 +290,50 @@ async def analyze_symbol(
             "Technical analysis and heuristic opportunity scores only. "
             "No trading, orders, or database writes."
         ),
+    }
+
+
+@router.get("/trade-plan")
+async def stock_trade_plan(
+    symbol: str = Query(..., min_length=1, max_length=32),
+    hypothetical_equity: float = Query(10000.0, gt=0, le=100000000),
+):
+    """Read-only, explicitly gated breakout research plan from Alpaca daily bars.
+
+    Hypothetical equity is NOT linked to the user's brokerage account.
+    The resistance is the highest high of the 20 *prior* completed daily bars,
+    excluding the latest bar to prevent current-bar resistance leakage.
+    """
+    result = await bars(symbol=symbol, timeframe="1Day", limit=100, end=None)
+    candles = result["bars"]
+    if len(candles) < 51:
+        raise HTTPException(422, "Insufficient daily bars for trade planning")
+    latest = candles[-1]
+    age = dt.datetime.now(UTC) - dt.datetime.fromisoformat(latest["timestamp"])
+    if age > dt.timedelta(days=7):
+        raise HTTPException(503, "Historical candles stale; no plan available")
+    prior_resistance = max(bar["high"] for bar in candles[-21:-1])
+    volatility = _atr(candles)
+    if volatility is None or volatility <= 0:
+        raise HTTPException(422, "Valid ATR unavailable")
+    try:
+        plan = build_breakout_plan(
+            symbol=result["symbol"], latest_close=latest["close"],
+            resistance=prior_resistance, atr=volatility,
+            account_equity=hypothetical_equity,
+            evidence_confirmed=False, backtest_validated=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {
+        "symbol": result["symbol"], "read_only": True,
+        "trading_enabled": False, "status": "NO_TRADE",
+        "data_source": "Alpaca IEX daily bars",
+        "latest_bar": latest["timestamp"],
+        "latest_close": latest["close"],
+        "prior_20_day_resistance": prior_resistance,
+        "atr_14": round(volatility, 4),
+        "hypothetical_equity": hypothetical_equity,
+        "plan": plan.to_dict(),
+        "caveat": "Illustrative plan only. No proven edge, execution, slippage allowance or broker authorization.",
     }
