@@ -81,48 +81,53 @@ def reserve_recovery(cur, kind):
                     finished_at=NULL,
                     state='QUEUED'
                 WHERE existing.retry_after <= NOW()
-                RETURNING kind""", (kind,))
+                  AND (existing.state <> 'QUEUED'
+                       OR existing.reserved_at <= NOW() - INTERVAL '30 minutes')
+                RETURNING reserved_at""", (kind,))
     result = cur.fetchone()
-    return isinstance(result, dict) and result.get("kind") == kind
+    stamp = result.get("reserved_at") if isinstance(result, dict) else None
+    return stamp if isinstance(stamp, datetime) and stamp.tzinfo else None
 
 
-def record_recovery_result(kind, state):
-    if kind not in AGE_LIMITS or state not in ALLOWED_STATUSES - {"QUEUED"}:
+def record_recovery_result(kind, state, reservation):
+    if (kind not in AGE_LIMITS or state not in ALLOWED_STATUSES - {"QUEUED"}
+            or not isinstance(reservation, datetime) or reservation.tzinfo is None):
         raise ValueError("Invalid recovery outcome")
     with connection() as conn:
         with conn.cursor() as cur:
             cur.execute("""UPDATE public.sentinel_recovery_leases
                 SET finished_at=NOW(),state=%s
-                WHERE kind=%s AND state='QUEUED'""", (state, kind))
+                WHERE kind=%s AND reserved_at=%s AND state='QUEUED'""",
+                (state, kind, reservation))
 
 
-async def _run_one(kind):
+async def _run_one(kind, reservation):
     """Use existing bounded, read-only scans only after source recheck."""
     try:
         with connection() as conn:
             with conn.cursor() as cur:
                 latest = last_saved_timestamps(cur)[kind]
         if not needs_recovery(latest, kind):
-            record_recovery_result(kind, "SKIPPED_FRESH")
+            record_recovery_result(kind, "SKIPPED_FRESH", reservation)
             return
         result = await (run_stock_scan() if kind == "stock" else crypto_scan())
         if (not isinstance(result, dict) or type(result.get("run_id")) is not int
                 or result.get("trading_enabled") is not False):
             raise RuntimeError("Research scan did not confirm safe persistence")
-        record_recovery_result(kind, "SUCCEEDED")
+        record_recovery_result(kind, "SUCCEEDED", reservation)
         log.info("Authorized stale %s research recovery stored", kind)
     except Exception as exc:
         # No provider payload, account ID, credentials, or response body in logs.
         log.warning("Stale %s research recovery failed (%s)", kind, type(exc).__name__)
         try:
-            record_recovery_result(kind, "FAILED")
+            record_recovery_result(kind, "FAILED", reservation)
         except Exception:
             log.error("Unable to record stale research recovery outcome")
 
 
-async def recover_research_background(kinds):
+async def recover_research_background(reservations):
     """The post-response worker is best-effort and has no broker execution."""
-    await asyncio.gather(*(_run_one(kind) for kind in kinds))
+    await asyncio.gather(*(_run_one(kind, stamp) for kind, stamp in reservations))
 
 
 @router.post("/recovery")
@@ -135,6 +140,7 @@ async def request_stale_recovery(background_tasks: BackgroundTasks):
     try:
         now = datetime.now(timezone.utc)
         queued = []
+        reservations = []
         statuses = {}
         with connection() as conn:
             with conn.cursor() as cur:
@@ -142,13 +148,17 @@ async def request_stale_recovery(background_tasks: BackgroundTasks):
                 for kind in ("stock", "crypto"):
                     if not needs_recovery(timestamps[kind], kind, now=now):
                         statuses[kind] = "fresh"
-                    elif reserve_recovery(cur, kind):
-                        queued.append(kind)
-                        statuses[kind] = "queued"
                     else:
-                        statuses[kind] = "cooldown_or_in_progress"
+                        reservation = reserve_recovery(cur, kind)
+                        if reservation is not None:
+                            queued.append(kind)
+                            reservations.append((kind, reservation))
+                            statuses[kind] = "queued"
+                        else:
+                            statuses[kind] = "cooldown_or_in_progress"
         if queued:
-            background_tasks.add_task(recover_research_background, tuple(queued))
+            background_tasks.add_task(
+                recover_research_background, tuple(reservations))
         return {
             "research_only": True, "trading_enabled": False,
             "broker_orders_submitted": 0, "queued": queued,
