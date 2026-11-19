@@ -186,6 +186,8 @@ async def stock_evidence(question, *, bars_reader=None, news_reader=None):
     ticker = requested_stock(question)
     if ticker is None:
         return None, "not_requested"
+    bars_ok = False
+    out = {"symbol": ticker, "daily_candles": "unavailable"}
     try:
         data = await (bars_reader or stock_bars)(
             symbol=ticker, timeframe="1Day", limit=120, end=None
@@ -194,6 +196,7 @@ async def stock_evidence(question, *, bars_reader=None, news_reader=None):
         if not isinstance(candle_rows, list):
             raise ValueError("Missing stock bars")
         values = analyze_bars(candle_rows)
+        bars_ok = True
         out = {
             "symbol": ticker,
             "provider": "Alpaca IEX historical daily bars",
@@ -211,7 +214,7 @@ async def stock_evidence(question, *, bars_reader=None, news_reader=None):
         }
     except Exception:
         log.warning("Verified stock candle evidence unavailable for %s", ticker)
-        return {"symbol": ticker, "daily_candles": "unavailable"}, "unavailable"
+    # News can still be useful when daily IEX candles are unavailable.
     try:
         news = await (news_reader or fetch_recent_news)([ticker])
         out["news"] = {
@@ -229,4 +232,8 @@ async def stock_evidence(question, *, bars_reader=None, news_reader=None):
         }
     except Exception:
         out["news"] = {"status": "unavailable"}
-    return out, "server_verified"
+    news_ok = out.get("news", {}).get("status") in (
+        "retrieved", "no_recent_headlines", "headlines_found"
+    )
+    return out, ("server_verified" if bars_ok else
+                 "server_partial" if news_ok else "unavailable")
