@@ -22,6 +22,7 @@ from market_data import router as market_data_router
 from paper_watchlist_scan import router as paper_watchlist_scan_router
 from paper_autopilot_api import router as paper_autopilot_api_router
 from paper_broker_activity import router as paper_broker_activity_router
+from paper_trade_outcomes import router as paper_trade_outcomes_router
 from crypto_market import router as crypto_market_router
 from crypto_technical import router as crypto_technical_router
 from crypto_research import router as crypto_research_router
@@ -79,6 +80,7 @@ app.include_router(sentinel_history_router, dependencies=[Depends(token_check)])
 app.include_router(paper_watchlist_scan_router, dependencies=[Depends(token_check)])
 app.include_router(paper_autopilot_api_router, dependencies=[Depends(token_check)])
 app.include_router(paper_broker_activity_router, dependencies=[Depends(token_check)])
+app.include_router(paper_trade_outcomes_router, dependencies=[Depends(token_check)])
 app.include_router(sentinel_filings_router, dependencies=[Depends(token_check)])
 app.include_router(sentinel_stocks_router, dependencies=[Depends(token_check)])
 app.include_router(crypto_market_router, dependencies=[Depends(token_check)])
