@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query
 from sentinel_history import connection
 from liquidity_first_discovery import discover_liquidity
+from sentinel_filings import filings as lookup_filings
 
 router = APIRouter(prefix="/api/sentinel", tags=["sentinel"])
 log = logging.getLogger("edge-apex.sentinel-stocks")
@@ -48,11 +49,55 @@ def summarize(payload):
     }
 
 
+FORM_EXPLANATIONS = {
+    "8-K": "Material corporate event disclosure; review the document for the actual event.",
+    "10-Q": "Quarterly financial report; compare financials and risk disclosures.",
+    "10-K": "Annual financial report; review business, financials and risks.",
+    "4": "Insider ownership transaction report; transaction direction and intent require document review.",
+    "13D": "Beneficial ownership disclosure; not proof of an acquisition.",
+    "13G": "Beneficial ownership disclosure; not proof of an acquisition.",
+    "SC 13D": "Beneficial ownership disclosure; not proof of an acquisition.",
+    "SC 13G": "Beneficial ownership disclosure; not proof of an acquisition.",
+}
+
+
+def filing_brief(result):
+    """Describe verified SEC filing metadata without inventing the filing's contents."""
+    rows = result.get("filings", [])[:5]
+    return {
+        "company": result.get("company"),
+        "source": "SEC EDGAR",
+        "filings": [{
+            "form": row["form"], "filed_at": row["filed_at"],
+            "document_url": row["document_url"],
+            "meaning": FORM_EXPLANATIONS.get(row["form"], "Public disclosure; read source document."),
+        } for row in rows],
+        "filing_count_in_90_days": result.get("count", 0),
+        "summary": ("Recent public SEC filings found; their contents have not been analyzed."
+                    if rows else "No matching SEC filings in the past 90 days."),
+        "interpretation": "filing_type_only_not_catalyst_confirmation",
+    }
+
+
+async def enrich_candidates(payload, *, lookup=lookup_filings, max_lookups=5):
+    """Bound SEC requests, and never turn an SEC outage into a failed stock scan."""
+    candidates = payload.get("candidates", [])
+    for item in candidates[:max_lookups]:
+        try:
+            result = await lookup(ticker=item["symbol"])
+            item["sec_research"] = filing_brief(result)
+        except Exception:
+            log.warning("SEC metadata unavailable for %s", item.get("symbol"))
+            item["sec_research"] = {"status": "unavailable", "filings": [],
+                                     "summary": "SEC research temporarily unavailable."}
+    return payload
+
+
 @router.post("/stocks/run")
 async def run_stock_scan():
     try:
         result = await discover_liquidity(limit=12, offset=0, include_no_setup=False)
-        payload = summarize(result)
+        payload = await enrich_candidates(summarize(result))
         with connection() as conn:
             with conn.cursor() as cur:
                 cur.execute("""INSERT INTO public.sentinel_stock_scans (payload)
