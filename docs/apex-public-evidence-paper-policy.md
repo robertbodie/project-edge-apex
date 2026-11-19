@@ -140,3 +140,48 @@ trade timestamps and out-of-sample cohorts are not yet reliably attributable,
 so R multiples, Sharpe, verified alpha, net P&L and strategy comparisons
 remain unavailable. The 100-trade preliminary review threshold is an
 engineering warning, never an automatic execution or live-trading approval.
+
+## Apex evidence decision engine v2.0
+
+Each successfully completed scheduled stock scan runs a deterministic
+cross-source evaluator **after** SEC, financial, public insider, news and
+Groq enrichment and **before** persisting the JSONB scan record.
+Its original verdicts, source statuses, conflicting evidence, missing
+data, signal-bar timestamps, historical levels, and next checks are
+stored in the same scan payload. Prior results are never retroactively
+recomputed or promoted to current signals.
+
+Research outcomes are WATCH, REJECT, and PAPER_TEST_CANDIDATE, not order
+instructions. Reject means that this research screen found no qualifying
+setup or valid recent bar; it does not mean short or sell. Paper-test
+candidate means a prospect for independent paper-only validation.
+Technical confirmation, at least four measured conditions, fresh bar
+evidence, positive momentum, relative volume >= 1.5x, available public
+news coverage, and appropriate reported fundamentals are required for
+that research label; conflicting adverse facts or unverified urgent
+publisher headlines force a watch/review instead. Insiders' Form 4
+transactions are public contextual evidence and must not be interpreted
+as undisclosed inside information. The score is a bounded research
+priority, NOT a win probability or calibrated prediction.
+
+The authenticated GET /api/apex/brief includes the original saved stock
+research verdicts plus separate conservative, calculated crypto
+WATCH/REJECT descriptions (never paper-approved crypto trades).
+Authenticated GET /api/apex/decision-history reports a bounded window
+of saved stock verdict snapshots. It does not backfill old scans.
+The Apex AI mobile page shows source coverage, contradiction and data
+gap explanations, and a read-only decision history drawer. Open-ended
+chat receives a bounded, allowlisted version of the saved decisions.
+
+No new live or paper trading permissions are created. There are no broker
+order writes in the research evaluator. Existing opt-in flags, broker
+rechecks, order-claim safety, sizing caps and paper risk policy remain
+unchanged. Historical reference prices are neither executable quotes
+nor approved protective stop orders. No simulated or real profitability
+is guaranteed.
+
+Production remains a separate gate: a successful CI run does not prove
+the Render backend deployed, source scanners are operating, or Alpaca
+data is fresh. A scheduled dry-run returned HTTP 404 on November 19,
+2026; verify its configured backend origin/deployment and inspect
+successful newly-versioned stock runs before relying on the live view.
