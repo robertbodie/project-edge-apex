@@ -42,4 +42,7 @@ jobs:
           print("Stored stock research run:", result["run_id"])
           print("Analyzed:", result.get("analyzed_count"))
           print("Candidates:", result.get("candidate_count"))
+          print("Rotating directory origin:",result.get("rotation_start_offset"))
+          print("Directory page count:",result.get("directory_pages_total"))
+          print("Daily history attempts:",result.get("history_requests_attempted"))
           PY

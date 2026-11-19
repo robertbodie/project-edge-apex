@@ -54,6 +54,20 @@ class PersistedBriefTests(unittest.TestCase):
         self.assertEqual(result["crypto"]["assets"][0]["pair"], "BTC-USD")
         self.assertTrue(all(step["state"] != "approved" for step in result["plan"]))
 
+    def test_stale_stock_threshold_and_attached_coverage(self):
+        stale_stock = self.stock(minutes=60)
+        report = {
+            "status":"stale",
+            "last_scan_age_minutes":60,
+            "unique_history_symbols_24h":5,
+            "directory_pages_touched_24h":8,
+        }
+        d=build_persisted_brief(stale_stock,self.crypto(),
+                                now=self.now,stock_coverage=report)
+        self.assertEqual(d["stock"]["status"],"stale")
+        self.assertEqual(d["status"],"partial")
+        self.assertEqual(d["stock"]["rolling_coverage_24h"],report)
+
     def test_old_stored_results_marked_stale(self):
         result = build_persisted_brief(self.stock(minutes=400), self.crypto(minutes=200), now=self.now)
         self.assertEqual(result["status"], "stale_or_missing")

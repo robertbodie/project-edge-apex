@@ -104,6 +104,13 @@ class MobileSmokeTests(unittest.TestCase):
         self.assertNotIn("/api/crypto/scan", script[first:second])
         self.assertIn("setInterval(()=>{if(token",script)
 
+    def test_stock_discovery_coverage_explains_scope(self):
+        for name in ("apexStockCoverage","apexCoverageStatus"):
+            self.assertIn(name, self.parser.ids)
+        self.assertIn("rolling_coverage_24h",self.js)
+        self.assertIn("distinct stocks with historical analysis",self.js)
+        self.assertIn("stock.status==='saved_scan'?candidates:[]",self.js)
+
     def test_no_token_persistence_in_browser_storage(self):
         self.assertNotIn("localStorage", self.js)
         self.assertNotIn("sessionStorage", self.js)
