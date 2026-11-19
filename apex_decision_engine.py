@@ -190,12 +190,15 @@ def assess_stock(candidate, *, now):
             reasons.append("reported_recent_open_market_insider_purchase")
     else:
         reasons.append("etf_company_fundamentals_and_insider_exempt")
+    if type(conditions) is int and type(total) is int and conditions < 4:
+        next_checks.append("Wait until at least 4 of the 6 technical conditions are met")
     if stale_bar:
         gaps.append("daily_price_bar_missing_or_stale")
     if stage not in {CONFIRMED, *WATCH_STAGES} or stale_bar:
         label = "REJECT"
     elif (stage == CONFIRMED and rv is not None and rv >= 1.5
           and momentum is not None and momentum > 0
+          and evidence_count >= 4
           and _status(news) in KNOWN_NEWS
           and (symbol in ETFS or _status(fund) in KNOWN_FUNDAMENTALS)
           and not contradictions):
