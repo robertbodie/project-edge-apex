@@ -68,3 +68,62 @@ def submit_paper_bracket(payload, *, client=None):
         response = client.post(PAPER_BASE + "/v2/orders", headers=headers, json=payload)
     response.raise_for_status()
     return response.json()
+
+
+def paper_positions(*, client=None):
+    """Fetch authoritative Alpaca paper positions (never local simulated positions)."""
+    headers = paper_credentials()
+    if client is None:
+        with httpx.Client(timeout=10.0, follow_redirects=False) as session:
+            response = session.get(PAPER_BASE + "/v2/positions", headers=headers)
+    else:
+        response = client.get(PAPER_BASE + "/v2/positions", headers=headers)
+    response.raise_for_status()
+    result = response.json()
+    if not isinstance(result, list):
+        raise ValueError("Unexpected Alpaca paper positions response")
+    return result
+
+
+def paper_orders(*, client=None, status="open", limit=100):
+    """Fetch broker paper orders including protective bracket legs."""
+    if status not in ("open", "closed", "all") or type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError("Invalid paper order query")
+    headers = paper_credentials()
+    params = {"status": status, "limit": limit, "nested": "true", "direction": "desc"}
+    if client is None:
+        with httpx.Client(timeout=10.0, follow_redirects=False) as session:
+            response = session.get(PAPER_BASE + "/v2/orders", headers=headers, params=params)
+    else:
+        response = client.get(PAPER_BASE + "/v2/orders", headers=headers, params=params)
+    response.raise_for_status()
+    result = response.json()
+    if not isinstance(result, list):
+        raise ValueError("Unexpected Alpaca paper orders response")
+    return result
+
+
+def paper_clock(*, client=None):
+    """Use broker's authoritative market-open clock, not local timezone guesses."""
+    headers = paper_credentials()
+    if client is None:
+        with httpx.Client(timeout=10.0, follow_redirects=False) as session:
+            response = session.get(PAPER_BASE + "/v2/clock", headers=headers)
+    else:
+        response = client.get(PAPER_BASE + "/v2/clock", headers=headers)
+    response.raise_for_status()
+    result = response.json()
+    if not isinstance(result, dict) or type(result.get("is_open")) is not bool:
+        raise ValueError("Unexpected Alpaca paper clock response")
+    return result
+
+
+def paper_broker_snapshot(*, client=None):
+    """Read-only paper account state for subsequent execution gating."""
+    account = paper_account(client=client)
+    positions = paper_positions(client=client)
+    orders = paper_orders(client=client)
+    clock = paper_clock(client=client)
+    return {"mode": "ALPACA_PAPER", "trading_enabled": False,
+            "account": account, "positions": positions,
+            "open_orders": orders, "clock": clock}
