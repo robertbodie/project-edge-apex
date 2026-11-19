@@ -36,6 +36,7 @@ from apex_trade_plans import router as apex_trade_plans_router
 from sentinel_history import router as sentinel_history_router, initialize as initialize_sentinel
 from sentinel_filings import router as sentinel_filings_router
 from sentinel_stocks import router as sentinel_stocks_router, initialize as initialize_sentinel_stocks
+from sentinel_recovery import router as sentinel_recovery_router, initialize as initialize_sentinel_recovery
 from batch_scanner import router as batch_scanner_router
 from opportunity_radar import router as opportunity_radar_router
 from historical_backtest import router as historical_backtest_router
@@ -86,6 +87,7 @@ app.include_router(paper_performance_router, dependencies=[Depends(token_check)]
 app.include_router(paper_trade_outcomes_router, dependencies=[Depends(token_check)])
 app.include_router(sentinel_filings_router, dependencies=[Depends(token_check)])
 app.include_router(sentinel_stocks_router, dependencies=[Depends(token_check)])
+app.include_router(sentinel_recovery_router, dependencies=[Depends(token_check)])
 app.include_router(crypto_market_router, dependencies=[Depends(token_check)])
 app.include_router(crypto_technical_router, dependencies=[Depends(token_check)])
 app.include_router(crypto_research_router, dependencies=[Depends(token_check)])
@@ -191,6 +193,7 @@ def initialize_database():
                     raise RuntimeError("Required v0.7 migration missing: " + table)
     initialize_sentinel()
     initialize_sentinel_stocks()
+    initialize_sentinel_recovery()
     log.info("EDGE Apex PostgreSQL schema verified")
 
 
