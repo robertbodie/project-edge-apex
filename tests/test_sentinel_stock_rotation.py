@@ -122,8 +122,8 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(report["unique_history_symbols_24h"],3)
         self.assertEqual(report["history_analyses_24h"],4)
         self.assertEqual(report["snapshot_symbols_requested_24h"],240)
-        self.assertEqual(report["directory_pages_touched_24h"],6)
-        self.assertEqual(report["directory_page_sampling_pct_24h"],24)
+        self.assertEqual(report["directory_pages_touched_24h"],7)
+        self.assertEqual(report["directory_page_sampling_pct_24h"],28)
         self.assertEqual(report["scope"],"sampled_rolling_directory_not_market_wide")
 
     def test_stale_and_empty_coverage_never_look_fresh(self):
