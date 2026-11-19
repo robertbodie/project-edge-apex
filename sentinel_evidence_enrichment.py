@@ -3,7 +3,6 @@
 Reports source availability explicitly; no news sentiment, inside information,
 trade recommendation, or change to the paper execution gates.
 """
-import asyncio
 from datetime import datetime, timedelta, timezone
 import logging
 import math
