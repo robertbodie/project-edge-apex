@@ -136,7 +136,8 @@ class RecoveryTests(unittest.TestCase):
         record.assert_called_once_with("crypto","SUCCEEDED")
 
     def test_recovery_is_authenticated_and_broker_order_free(self):
-        endpoints={route.path:route for route in app.routes}
+        endpoints={route.path:route for route in app.routes
+                   if hasattr(route,"path") and hasattr(route,"dependant")}
         for path in ("/api/sentinel/recovery","/api/sentinel/recovery/status"):
             self.assertIn(path,endpoints)
             self.assertIn(token_check,[item.call for item in
