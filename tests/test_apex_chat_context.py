@@ -123,10 +123,28 @@ class ChatContextTests(unittest.TestCase):
 
     def test_stock_provider_failure_does_not_create_fake_quote(self):
         async def broken(**kwargs): raise RuntimeError("alpaca offline")
+        async def no_news(symbols):
+            return {"status":"unavailable","articles":[]}
         evidence,status=asyncio.run(stock_evidence(
-            "How's TSLA?", bars_reader=broken))
+            "How's TSLA?", bars_reader=broken, news_reader=no_news))
         self.assertEqual(status,"unavailable")
         self.assertEqual(evidence["daily_candles"],"unavailable")
+        self.assertNotIn("indicators",evidence)
+
+    def test_news_remains_available_when_daily_prices_are_down(self):
+        async def broken(**kwargs): raise RuntimeError("alpaca bars offline")
+        async def news(symbols):
+            return {"status":"retrieved",
+                    "retrieved_at":"2026-11-19T19:30:00Z",
+                    "articles":[{"headline":"Tesla public announcement",
+                                 "published_at":"2026-11-19T19:00:00Z",
+                                 "source":"Example publisher"}]}
+        evidence,status=asyncio.run(stock_evidence(
+            "Any TSLA news today?", bars_reader=broken,news_reader=news))
+        self.assertEqual(status,"server_partial")
+        self.assertEqual(evidence["daily_candles"],"unavailable")
+        self.assertEqual(evidence["news"]["articles"][0]["headline_unverified"],
+                         "Tesla public announcement")
         self.assertNotIn("indicators",evidence)
 
 
