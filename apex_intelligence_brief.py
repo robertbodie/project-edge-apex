@@ -42,7 +42,31 @@ def _stock_record(row, now):
         brief = item.get("research_brief")
         brief = brief if isinstance(brief, dict) else {}
         # This is a saved research candidate, not necessarily an execution signal.
+        fundamental = item.get("fundamental_evidence")
+        fundamental = fundamental if isinstance(fundamental, dict) else {}
+        news = item.get("news_evidence")
+        news = news if isinstance(news, dict) else {}
+        insider = item.get("insider_intelligence")
+        insider = insider if isinstance(insider, dict) else {}
+        headlines = news.get("headlines") or []
+        if not isinstance(headlines, list):
+            headlines = []
+        transactions = insider.get("verified_transactions") or []
+        if not isinstance(transactions, list):
+            transactions = []
         candidates.append({
+            "fundamentals_status": _safe_text(fundamental.get("status"), 40) or "not_checked",
+            "news_status": _safe_text(news.get("status"), 40) or "not_checked",
+            "news_headline_count": len(headlines),
+            "recent_headlines": [
+                {"headline": _safe_text(article.get("headline"), 190),
+                 "published_at": _safe_text(article.get("published_at"), 50),
+                 "publisher": _safe_text(article.get("source"), 80)}
+                for article in headlines[:3] if isinstance(article, dict)
+            ],
+            "public_insider_status": _safe_text(insider.get("status"), 40) or "not_checked",
+            "public_insider_transactions_count": len(transactions),
+            "source_policy": "Research sources are inputs to an independent experimental paper risk gate; this saved scan is not an order approval.",
             "symbol": _safe_text(item["symbol"], 16),
             "stage": _safe_text(item.get("stage"), 48),
             "as_of": _safe_text(item.get("as_of"), 50),
