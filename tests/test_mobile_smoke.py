@@ -79,6 +79,20 @@ class MobileSmokeTests(unittest.TestCase):
         self.assertIn("/api/paper-autopilot/outcomes", self.js)
         self.assertIn("void loadPaperOutcomes()", self.js)
 
+    def test_persistent_paper_performance_dashboard(self):
+        ids=set(self.parser.ids)
+        for name in ("performanceClosedCount", "performanceGrossPnl",
+                     "performanceWinRate", "performanceProfitFactor",
+                     "performanceWinCount", "performanceLossCount",
+                     "performanceStatus", "performanceAssessment",
+                     "performanceJournalRows", "apexPerformanceStatus",
+                     "apexPerformanceBrief"):
+            self.assertIn(name, ids)
+        self.assertIn("/api/paper-autopilot/performance/sync", self.js)
+        self.assertIn("/api/paper-autopilot/performance", self.js)
+        self.assertIn("void loadPaperPerformance()", self.js)
+        self.assertIn("No journal evidence loaded", self.html)
+
     def test_no_token_persistence_in_browser_storage(self):
         self.assertNotIn("localStorage", self.js)
         self.assertNotIn("sessionStorage", self.js)
