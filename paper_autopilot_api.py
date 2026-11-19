@@ -1,0 +1,24 @@
+"""Single safe, authenticated orchestration entry point for EDGE paper autopilot.
+
+The endpoint is intentionally dry-run only until trustworthy realized P/L,
+cash-flow verification and strategy authorization are implemented.
+"""
+from fastapi import APIRouter, HTTPException
+from paper_autopilot_cycle import run_paper_cycle
+
+router=APIRouter(prefix="/api/paper-autopilot",tags=["paper-autopilot"])
+
+
+@router.post("/run")
+async def run_autopilot_dry_run():
+    """Execute the integrated scan cycle without permission to place orders."""
+    try:
+        report=await run_paper_cycle(execution=False)
+    except Exception as exc:
+        # Avoid leaking credentials, account identifiers, and provider internals.
+        raise HTTPException(status_code=503,detail="Paper autopilot scan unavailable") from exc
+    return {"run_mode":"DRY_RUN","paper_orders_submitted":0,
+            "execution_enabled":False,"report":report,
+            "next_steps":["Verify broker cash flows and realized P/L",
+                          "Approve an independently evaluated paper strategy",
+                          "Configure secure scheduled paper-only execution"]}
