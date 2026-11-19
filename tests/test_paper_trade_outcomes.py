@@ -98,7 +98,7 @@ class OutcomesTests(unittest.TestCase):
             claims_reader=lambda:[],
             orders_reader=lambda **kw:[bracket()])
         self.assertEqual(result["closed_trade_count"],0)
-        self.assertEqual(result["matched_gross_pnl"],0)
+        self.assertIsNone(result["matched_gross_pnl"])
         self.assertFalse(result["complete_account_history"])
 
     def test_broker_reader_failure_raises_without_submitting(self):
