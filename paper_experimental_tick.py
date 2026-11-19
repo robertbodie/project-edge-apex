@@ -55,7 +55,7 @@ async def experimental_paper_tick(*, connection_factory, scanner=None,
             return {"status":"EQUITY_DRAWDOWN_GUARD","orders":[]}
     except (ValueError,TypeError,KeyError):
         return {"status":"EQUITY_UNAVAILABLE","orders":[]}
-    if snapshot.get("clock",{}).get("is_open") is not True:
+    if not isinstance(snapshot.get("clock"),dict) or snapshot["clock"].get("is_open") is not True:
         return {"status":"MARKET_CLOSED","orders":[]}
     scan=await (scanner or scan_watchlist)()
     candidates=scan.get("candidates",[])
@@ -88,6 +88,7 @@ async def experimental_paper_tick(*, connection_factory, scanner=None,
         results.append({"symbol":signal.get("symbol"),"status":"NOT_EVALUATED_CONTEXT_CAP",
                         "reasons":["max_three_context_candidates_per_tick"]})
     for signal,context in assessed:
+        symbol=signal.get("symbol")
         if context.get("eligible") is not True:
             results.append({"symbol":signal.get("symbol"),"status":"BLOCKED_CONTEXT",
                             "reasons":context.get("block_reasons",[]),
@@ -95,7 +96,7 @@ async def experimental_paper_tick(*, connection_factory, scanner=None,
             continue
         signal=fresh_entry(signal,now=now)
         if signal is None:
-            results.append({"symbol":signal.get("symbol"),"status":"BLOCKED_STALE_OR_UNAVAILABLE_QUOTE","context":context})
+            results.append({"symbol":symbol,"status":"BLOCKED_STALE_OR_UNAVAILABLE_QUOTE","context":context})
             continue
         fresh=reader()
         fresh_account=fresh.get("account")
