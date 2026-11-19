@@ -62,3 +62,26 @@ Review execution rejects, evidence outages, false negatives, slippage and
 paper returns over a meaningful forward-testing sample before changing filters
 or claiming they improve results. An independent news story is not independently
 verified solely because Alpaca distributes its headline.
+
+## Persistent decision ledger (after deployment)
+
+The experimental tick creates a PostgreSQL run record before scanning; the
+writer persists each confirmed candidate's gate result, source health,
+evidence-ranking points and bounded reason codes. For an approved paper order,
+it records `APPROVED_FOR_PAPER_SUBMISSION` **before** the broker POST, then
+records the reported submission outcome. A database write failure fails closed
+before a new order request. The endpoint is authenticated:
+`GET /api/paper-autopilot/decisions`. Apex AI shows this ledger on its second
+screen and refreshes it automatically while the app is visible.
+
+The ledger is a **decision audit**, not a broker fill history, verified P/L,
+or independent trading-strategy validation. If execution is interrupted after
+an order attempt, the run is marked for reconciliation when the database is
+available, but an outage can leave it marked RUNNING. Consult the immutable
+order claim and actual Alpaca broker orders to resolve uncertainty. A
+`SUBMITTED` status does not establish that the trade filled.
+
+Only source availability labels, ranking points, sanitized reasons and
+broker order IDs are stored. Raw headlines, filings, model outputs and
+broker account credentials are not persisted by this ledger. Existing paper
+execution opt-in flags and risk limits remain unchanged.
