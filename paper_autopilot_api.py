@@ -3,10 +3,14 @@
 The endpoint is intentionally dry-run only until trustworthy realized P/L,
 cash-flow verification and strategy authorization are implemented.
 """
+from uuid import uuid4
 from fastapi import APIRouter, HTTPException
 from paper_autopilot_cycle import run_paper_cycle
 from paper_autopilot_readiness import readiness_report
 from paper_experimental_tick import experimental_paper_tick
+from paper_decision_ledger import (
+    start_decision_run, record_decision, finish_decision_run, recent_decisions
+)
 
 router=APIRouter(prefix="/api/paper-autopilot",tags=["paper-autopilot"])
 
@@ -36,7 +40,33 @@ async def paper_autopilot_readiness():
 async def paper_experimental_tick_endpoint():
     """Opt-in paper-only experimental execution, protected by EDGE token."""
     from app import database_connection
+    run_id = uuid4()
     try:
-        return await experimental_paper_tick(connection_factory=database_connection)
+        # Failure to start a durable run prevents any broker submission.
+        start_decision_run(database_connection, run_id)
+        result = await experimental_paper_tick(
+            connection_factory=database_connection,
+            decision_recorder=lambda event: record_decision(
+                database_connection, run_id, event))
+        finish_decision_run(database_connection, run_id, result)
+        return result
     except Exception as exc:
+        # An interrupted request does not establish that no order reached Alpaca.
+        # The order-claims table and broker activity remain authoritative.
+        try:
+            finish_decision_run(database_connection, run_id,
+                                status="RECONCILIATION_REQUIRED")
+        except Exception:
+            pass
         raise HTTPException(status_code=503,detail="Experimental paper tick failed; reconcile broker orders") from exc
+
+
+@router.get("/decisions")
+def paper_decision_history():
+    """Recent persisted paper decisions, without placing broker orders."""
+    from app import database_connection
+    try:
+        return recent_decisions(database_connection)
+    except Exception as exc:
+        raise HTTPException(status_code=503,
+                            detail="Paper decision history unavailable") from exc

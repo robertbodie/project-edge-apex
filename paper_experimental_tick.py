@@ -25,7 +25,7 @@ def enabled():
 
 async def experimental_paper_tick(*, connection_factory, scanner=None,
                                   snapshot_reader=None, submitter=None,
-                                  now=None, context_retriever=None):
+                                  now=None, context_retriever=None, decision_recorder=None):
     """Submit small paper-only breakout brackets during regular US session.
 
     Uses the broker's last_equity and current equity as a conservative
@@ -62,6 +62,13 @@ async def experimental_paper_tick(*, connection_factory, scanner=None,
     if not isinstance(candidates,list):
         return {"status":"SCAN_UNAVAILABLE","orders":[]}
     results=[]
+    def emit(decision, *, visible=True):
+        # Persist the decision before moving on. A storage error stops the tick
+        # rather than silently executing without an audit trail.
+        if decision_recorder is not None:
+            decision_recorder(decision)
+        if visible:
+            results.append(decision)
     # Rank technical breakout candidates using bounded, source-attributed public
     # evidence before requesting fresh execution prices. This is a paper-only
     # experimental filter, not a profitable-strategy claim.
@@ -85,29 +92,35 @@ async def experimental_paper_tick(*, connection_factory, scanner=None,
     assessed=await asyncio.gather(*(contextualize(x) for x in selected))
     assessed.sort(key=lambda pair:(-pair[1].get("ranking_points",0),pair[0].get("symbol","")))
     for signal in other:
-        results.append({"symbol":signal.get("symbol"),"status":"NOT_EVALUATED_CONTEXT_CAP",
+        emit({"symbol":signal.get("symbol"),"status":"NOT_EVALUATED_CONTEXT_CAP",
                         "reasons":["max_three_context_candidates_per_tick"]})
     for signal,context in assessed:
         symbol=signal.get("symbol")
         if context.get("eligible") is not True:
-            results.append({"symbol":signal.get("symbol"),"status":"BLOCKED_CONTEXT",
+            emit({"symbol":signal.get("symbol"),"status":"BLOCKED_CONTEXT",
                             "reasons":context.get("block_reasons",[]),
                             "context":context})
             continue
         signal=fresh_entry(signal,now=now)
         if signal is None:
-            results.append({"symbol":symbol,"status":"BLOCKED_STALE_OR_UNAVAILABLE_QUOTE","context":context})
+            emit({"symbol":symbol,"status":"BLOCKED_STALE_OR_UNAVAILABLE_QUOTE","context":context})
             continue
         fresh=reader()
         fresh_account=fresh.get("account")
         if not isinstance(fresh_account,dict) or fresh_account.get("status")!="ACTIVE" or fresh_account.get("trading_blocked") is not False or fresh.get("clock",{}).get("is_open") is not True:
+            emit({"symbol":symbol,"status":"BLOCKED_BROKER_RECHECK",
+                  "reasons":["broker_or_market_unavailable"],"context":context})
             break
         try:
             current=float(fresh_account["equity"])
             prior=float(fresh_account["last_equity"])
             if not (current>0 and prior>0 and current>prior*.98):
+                emit({"symbol":symbol,"status":"BLOCKED_BROKER_RECHECK",
+                      "reasons":["equity_loss_guard"],"context":context})
                 break
         except (KeyError,TypeError,ValueError):
+            emit({"symbol":symbol,"status":"BLOCKED_BROKER_RECHECK",
+                  "reasons":["equity_unavailable"],"context":context})
             break
         # Explicit experimental authorization, NOT a claim of validation.
         # The existing sizing controller uses strategy_validated as its
@@ -117,12 +130,16 @@ async def experimental_paper_tick(*, connection_factory, scanner=None,
             daily_realized_pnl=min(0.0,current-prior),
             session_key=str(signal["signal_bar"])+":experimental-paper-v1")
         if not proposal.approved:
-            results.append({"symbol":signal.get("symbol"),"status":"BLOCKED","reasons":proposal.reasons,"context":context})
+            emit({"symbol":signal.get("symbol"),"status":"BLOCKED","reasons":proposal.reasons,"context":context})
             continue
+        # Recorded *before* broker submission. The existing atomic claim
+        # remains the authority for deduplicating an uncertain broker POST.
+        emit({"symbol":symbol,"status":"APPROVED_FOR_PAPER_SUBMISSION",
+              "reasons":[],"context":context},visible=False)
         with connection_factory() as connection:
             outcome=(submitter or submit_claimed_paper_order)(
                 connection=connection,proposal=proposal,execution_enabled=True)
-        results.append({"symbol":signal["symbol"],"status":outcome.status,
+        emit({"symbol":signal["symbol"],"status":outcome.status,
                         "broker_order_id":outcome.broker_order_id,"context":context})
     return {"status":"EXPERIMENTAL_PAPER","orders":results,
             "scanned_count":len(candidates),
