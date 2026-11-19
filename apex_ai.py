@@ -176,9 +176,9 @@ def contextual_question(message, history):
            for aliases in PAIR_ALIASES.values() for alias in aliases):
         return message
     followup = re.search(
-        r"\\b(what (?:would|could|should)|why|how|explain|outlook|"
+        r"\b(what (?:would|could|should)|why|how|explain|outlook|"
         r"change|reversal|recover|bounce|momentum|rsi|macd|ema|atr|"
-        r"trend|indicator|support|resistance|next|watch)\\b", message, re.I)
+        r"trend|indicator|support|resistance|next|watch)\b", message, re.I)
     if not followup:
         return message
     for turn in reversed(history[-8:]):
