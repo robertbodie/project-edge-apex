@@ -343,7 +343,7 @@ async def chat(request: ChatRequest):
                 "stock_context": stock_status,
                 "stock_as_of": stock.get("as_of_completed_bar") if stock else None,
                 "market_research_available": any(
-                    status in ("server_saved", "server_verified")
+                    status in ("server_saved", "server_verified", "server_partial")
                     for status in (saved_status, stock_status, research_status, technical_status)
                 ),
                 "research_cards": snapshot["assets"][:4] if snapshot else [],
