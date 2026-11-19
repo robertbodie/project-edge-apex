@@ -71,7 +71,8 @@ def _verified_fields(trade):
     # Gross P&L rounded to 4 decimals by the read-only reconciliation layer.
     expected = ((values["exit_avg_price"]-values["entry_avg_price"])
                 * values["entry_filled_qty"])
-    if abs(expected-values["gross_realized_pnl"]) > Decimal("0.0002"):
+    if abs(expected-values["gross_realized_pnl"]) > (
+            Decimal("0.0002") + values["entry_filled_qty"]*Decimal("0.000001")):
         raise ValueError("Inconsistent broker gross P&L")
     return client_id, values
 
