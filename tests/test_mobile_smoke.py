@@ -108,7 +108,8 @@ class MobileSmokeTests(unittest.TestCase):
         for name in ("apexStockCoverage","apexCoverageStatus"):
             self.assertIn(name, self.parser.ids)
         self.assertIn("rolling_coverage_24h",self.js)
-        self.assertIn("distinct stocks with historical analysis",self.js)
+        self.assertIn("unique stocks with historical analysis",self.js)
+        self.assertIn("unique_snapshots_received_24h",self.js)
         self.assertIn("stock.status==='saved_scan'?candidates:[]",self.js)
 
     def test_broad_market_funnel_and_honest_source_labels(self):
