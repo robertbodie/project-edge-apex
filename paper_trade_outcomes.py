@@ -105,9 +105,14 @@ def reconcile_claim(claim, orders_by_client):
         row["reason"] = "broker_symbol_mismatch"
         return row
     broker_id = claim.get("broker_order_id")
-    if broker_id and broker_id != order.get("id"):
+    actual_broker_id = order.get("id")
+    if not isinstance(actual_broker_id, str) or not actual_broker_id:
+        row["reason"] = "missing_broker_order_id"
+        return row
+    if broker_id and broker_id != actual_broker_id:
         row["reason"] = "broker_order_id_mismatch"
         return row
+    row["broker_order_id"] = actual_broker_id
     if order.get("side") != "buy" or order.get("order_class") != "bracket":
         row["reason"] = "not_a_long_bracket"
         return row
