@@ -89,3 +89,18 @@ credential requirements are unchanged. Validate the rotating page offset
 over at least two successful production runs using GitHub Actions, the
 `stocks/coverage` endpoint, and Render health before describing production
 coverage as operational.
+
+## Scheduled freshness monitor
+
+`.github/workflows/sentinel-stock-health.yml` checks the authenticated
+`/api/sentinel/stocks/coverage` endpoint twice hourly, reports latest
+successful scan age, and fails GitHub Actions when scan age exceeds 45
+minutes, no recent records exist, or no rotating-run metadata has been
+recorded. It reads the backend only and does not launch scans, submit orders
+or transfer funds. Existing Sentinel GitHub secrets are reused.
+
+GitHub Actions runs may be late or skipped. A monitor failure is a diagnostic,
+not proof of an actual broker/data outage. Configure your repository's GitHub
+Actions failure notifications if you want them delivered proactively, and
+review both the failed health job and Render logs. Scheduled checks alone
+do not guarantee real-time availability.
