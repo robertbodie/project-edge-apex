@@ -66,6 +66,7 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(zero["rotation_start_offset"],0)
         self.assertEqual(next_cycle["rotation_start_offset"],100)
         self.assertEqual(end["rotation_start_offset"],0)
+        self.assertEqual(end["rotation_row_shift"],30)
         self.assertNotEqual(zero["sampled_page_offsets"],
                             next_cycle["sampled_page_offsets"])
         self.assertEqual(zero["directory_pages_total"],25)
