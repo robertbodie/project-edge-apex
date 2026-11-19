@@ -296,6 +296,10 @@ def health():
     return {"ok": True, "version": VERSION, "mode": "paper",
             "trading_enabled": False, "autopilot_enabled": False,
             "read_only": True, "database": "postgresql",
+            "research_recovery_route": True,
+            # Render injects the deployment git commit when configured.
+            # Missing revision is unknown, never proof the latest code is live.
+            "deployed_revision": (os.getenv("RENDER_GIT_COMMIT") or "")[:12] or None,
             "timestamp": dt.datetime.now(dt.timezone.utc).isoformat()}
 
 
