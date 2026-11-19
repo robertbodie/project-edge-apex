@@ -1,0 +1,150 @@
+"""Unified read-only Apex briefing built from already-persisted Sentinel research.
+
+No generated market data, trade plans or autonomous execution decisions.
+The 15-minute Sentinel jobs own collection and Groq enrichment; this endpoint
+only reports the most recent stored evidence with explicit freshness.
+"""
+from datetime import datetime, timezone
+import logging
+
+from fastapi import APIRouter, HTTPException
+from sentinel_history import connection
+
+router = APIRouter(prefix="/api/apex", tags=["apex-intelligence"])
+log = logging.getLogger("edge-apex.brief")
+
+
+def _age_seconds(stamp, now):
+    if not isinstance(stamp, datetime) or stamp.tzinfo is None:
+        return None
+    return max(0, int((now - stamp).total_seconds()))
+
+
+def _safe_text(value, max_length=400):
+    return value[:max_length] if isinstance(value, str) else None
+
+
+def _stock_record(row, now):
+    if not row:
+        return {"status": "no_scans", "recorded_at": None, "analyzed_count": 0,
+                "candidate_count": 0, "candidates": []}
+    payload = row.get("payload")
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid stored stock scan")
+    age = _age_seconds(row.get("recorded_at"), now)
+    if age is None:
+        raise ValueError("Stock scan lacks timestamp")
+    stale = age > 6 * 3600
+    candidates = []
+    for item in (payload.get("candidates") or [])[:10]:
+        if not isinstance(item, dict) or not isinstance(item.get("symbol"), str):
+            continue
+        brief = item.get("research_brief")
+        brief = brief if isinstance(brief, dict) else {}
+        # This is a saved research candidate, not necessarily an execution signal.
+        candidates.append({
+            "symbol": _safe_text(item["symbol"], 16),
+            "stage": _safe_text(item.get("stage"), 48),
+            "as_of": _safe_text(item.get("as_of"), 50),
+            "conditions_met": item.get("conditions_met") if type(item.get("conditions_met")) is int else None,
+            "conditions_total": item.get("conditions_total") if type(item.get("conditions_total")) is int else None,
+            "research_summary": _safe_text(brief.get("summary"), 400),
+            "research_provenance": "GROQ_UNVERIFIED" if brief.get("status") == "ai_generated_unverified_interpretation" else "DETERMINISTIC_OR_UNAVAILABLE",
+            "execution_confirmed": False,
+        })
+    return {
+        "status": "stale" if stale else "saved_scan",
+        "recorded_at": row["recorded_at"].isoformat(),
+        "age_seconds": age,
+        "analyzed_count": payload.get("analyzed_count", 0),
+        "candidate_count": payload.get("candidate_count", 0),
+        "candidates": candidates,
+        "scope": "sampled_liquidity_discovery",
+    }
+
+
+def _crypto_record(row, now):
+    if not row:
+        return {"status": "no_scans", "retrieved_at": None, "analyzed_count": 0, "assets": []}
+    payload = row.get("payload")
+    if not isinstance(payload, dict) or not isinstance(payload.get("assets"), list):
+        raise ValueError("Invalid stored crypto scan")
+    age = _age_seconds(row.get("retrieved_at"), now)
+    if age is None:
+        raise ValueError("Crypto scan lacks timestamp")
+    assets = []
+    for item in payload["assets"][:10]:
+        if not isinstance(item, dict) or not isinstance(item.get("pair"), str):
+            continue
+        assets.append({
+            "pair": _safe_text(item["pair"], 24),
+            "status": _safe_text(item.get("status"), 30),
+            "classification": _safe_text(item.get("classification"), 40),
+            "conditions_met": item.get("conditions_met") if type(item.get("conditions_met")) is int else None,
+            "conditions_total": item.get("conditions_total") if type(item.get("conditions_total")) is int else None,
+        })
+    return {
+        "status": "stale" if age > 3 * 3600 else "saved_scan",
+        "retrieved_at": row["retrieved_at"].isoformat(),
+        "age_seconds": age,
+        "analyzed_count": payload.get("analyzed_count", 0),
+        "assets": assets,
+        "scope": "public_coinbase_exchange_hourly_candles_not_portfolio",
+    }
+
+
+def build_persisted_brief(stock_row=None, crypto_row=None, *, now=None):
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone aware")
+    stock = _stock_record(stock_row, now)
+    crypto = _crypto_record(crypto_row, now)
+    fresh_stock = stock["status"] == "saved_scan"
+    fresh_crypto = crypto["status"] == "saved_scan"
+    if fresh_stock:
+        count = stock.get("candidate_count", 0)
+        market_summary = (
+            f"The last saved stock discovery examined {stock['analyzed_count']} sampled symbols "
+            f"and flagged {count} research candidate(s). "
+            "These are not confirmed breakout execution signals or approved orders."
+        )
+    elif stock["status"] == "stale":
+        market_summary = "The saved stock discovery is stale. Do not treat its candidates as current signals."
+    else:
+        market_summary = "No saved stock discovery is available yet."
+    if not fresh_crypto:
+        market_summary += " Crypto research is stale or unavailable."
+    return {
+        "mode": "PERSISTED_RESEARCH",
+        "research_only": True,
+        "trading_instruction": False,
+        "generated_at": now.isoformat(),
+        "status": "fresh" if fresh_stock and fresh_crypto else "partial" if fresh_stock or fresh_crypto else "stale_or_missing",
+        "summary": market_summary,
+        "stock": stock,
+        "crypto": crypto,
+        "plan": [
+            {"step": "Discover", "state": "evidence_only", "detail": "Persisted Sentinel research"},
+            {"step": "Confirm", "state": "not_assessed", "detail": "Execution breakout scanner is separate"},
+            {"step": "Risk", "state": "not_assessed", "detail": "Broker risk checks occur at execution"},
+            {"step": "Execute", "state": "not_assessed", "detail": "No orders are initiated by this briefing"},
+        ],
+        "note": "Stock research may include unverified Groq summaries from stored metadata. This briefing is not a live scan, broker order, real-time alert, or promise of continuous updates.",
+    }
+
+
+@router.get("/brief")
+def get_persisted_brief():
+    try:
+        with connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""SELECT recorded_at, payload FROM public.sentinel_stock_scans
+                               ORDER BY recorded_at DESC, id DESC LIMIT 1""")
+                stock_row = cur.fetchone()
+                cur.execute("""SELECT retrieved_at, payload FROM public.sentinel_snapshots
+                               ORDER BY retrieved_at DESC, id DESC LIMIT 1""")
+                crypto_row = cur.fetchone()
+        return build_persisted_brief(stock_row, crypto_row)
+    except Exception as exc:
+        log.error("Persisted Apex briefing unavailable: %s", type(exc).__name__)
+        raise HTTPException(503, "Saved Apex intelligence is unavailable") from exc
