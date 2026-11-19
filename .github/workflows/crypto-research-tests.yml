@@ -17,7 +17,7 @@ jobs:
       - name: Install minimal test dependencies
         run: python -m pip install -r requirements.txt
       - name: Compile Python source
-        run: python -m py_compile crypto_research.py crypto_validation.py crypto_analyst.py apex_ai.py app.py paper_decision_ledger.py paper_experimental_tick.py paper_autopilot_api.py paper_trade_outcomes.py paper_performance.py apex_chat_context.py sentinel_stock_rotation.py liquidity_first_discovery.py sentinel_stocks.py apex_intelligence_brief.py sentinel_broad_discovery.py
+        run: python -m py_compile crypto_research.py crypto_validation.py crypto_analyst.py apex_ai.py app.py paper_decision_ledger.py paper_experimental_tick.py paper_autopilot_api.py paper_trade_outcomes.py paper_performance.py apex_chat_context.py sentinel_stock_rotation.py liquidity_first_discovery.py sentinel_stocks.py apex_intelligence_brief.py sentinel_broad_discovery.py apex_decision_engine.py
       - name: Check mobile JavaScript syntax
         run: |
           python - <<'PY'
@@ -56,6 +56,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_sentinel_broad_discovery.py' -v
           python -m unittest discover -s tests -p 'test_sentinel_stocks.py' -v
           python -m unittest discover -s tests -p 'test_apex_intelligence_brief.py' -v
+          python -m unittest discover -s tests -p 'test_apex_decision_engine.py' -v
       - name: Run mobile DOM contract tests
         run: python -m unittest discover -s tests -p 'test_mobile_*.py' -v
       - name: Run offline research tests
