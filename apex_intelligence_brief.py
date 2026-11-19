@@ -9,6 +9,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException
 from sentinel_history import connection
+from sentinel_stock_rotation import coverage_report
 
 router = APIRouter(prefix="/api/apex", tags=["apex-intelligence"])
 log = logging.getLogger("edge-apex.brief")
@@ -34,7 +35,7 @@ def _stock_record(row, now):
     age = _age_seconds(row.get("recorded_at"), now)
     if age is None:
         raise ValueError("Stock scan lacks timestamp")
-    stale = age > 6 * 3600
+    stale = age > 45 * 60  # 3 expected 15-minute scan intervals
     candidates = []
     for item in (payload.get("candidates") or [])[:10]:
         if not isinstance(item, dict) or not isinstance(item.get("symbol"), str):
@@ -117,11 +118,14 @@ def _crypto_record(row, now):
     }
 
 
-def build_persisted_brief(stock_row=None, crypto_row=None, *, now=None):
+def build_persisted_brief(stock_row=None, crypto_row=None, *, now=None,
+                          stock_coverage=None):
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         raise ValueError("now must be timezone aware")
     stock = _stock_record(stock_row, now)
+    if stock_coverage is not None:
+        stock["rolling_coverage_24h"] = stock_coverage
     crypto = _crypto_record(crypto_row, now)
     fresh_stock = stock["status"] == "saved_scan"
     fresh_crypto = crypto["status"] == "saved_scan"
@@ -168,7 +172,15 @@ def get_persisted_brief():
                 cur.execute("""SELECT retrieved_at, payload FROM public.sentinel_snapshots
                                ORDER BY retrieved_at DESC, id DESC LIMIT 1""")
                 crypto_row = cur.fetchone()
-        return build_persisted_brief(stock_row, crypto_row)
+                cur.execute("""SELECT recorded_at,payload
+                    FROM public.sentinel_stock_scans
+                    WHERE recorded_at >= NOW() - INTERVAL '24 hours'
+                    ORDER BY recorded_at DESC,id DESC LIMIT 120""")
+                stock_rows = cur.fetchall()
+        now = datetime.now(timezone.utc)
+        return build_persisted_brief(
+            stock_row, crypto_row, now=now,
+            stock_coverage=coverage_report(stock_rows, now=now))
     except Exception as exc:
         log.error("Persisted Apex briefing unavailable: %s", type(exc).__name__)
         raise HTTPException(503, "Saved Apex intelligence is unavailable") from exc
