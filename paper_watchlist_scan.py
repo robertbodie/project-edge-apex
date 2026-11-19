@@ -22,9 +22,10 @@ async def scan_watchlist(*, symbols=WATCHLIST, now=None, bar_reader=None):
         try:
             result=await reader(symbol=symbol,timeframe="1Day",limit=100,end=None)
             candles=result["bars"]
-            if result.get("next_page_token"):
-                results.append({"symbol":symbol,"status":"PAGINATED_DATA","confirmed":False})
-                continue
+            # market_data.bars requests sort=desc, then sorts that page oldest-first.
+            # Its next_page_token indicates older historical pages exist; it does
+            # not invalidate the most recent 100 bars already returned.
+            # Fail closed on insufficient bars via the deterministic scanner.
             candidate=scan_daily_breakout(candles,symbol=symbol,now=now)
             results.append(candidate)
         except (HTTPException, ValueError, KeyError, TypeError) as exc:
