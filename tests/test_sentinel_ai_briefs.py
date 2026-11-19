@@ -2,7 +2,7 @@ import unittest
 import json
 import httpx
 from unittest.mock import patch
-from sentinel_ai_briefs import brief_evidence, fallback_brief, enrich_with_ai
+from sentinel_ai_briefs import brief_evidence, fallback_brief, enrich_with_ai, parse_brief_json
 
 class BriefTests(unittest.IsolatedAsyncioTestCase):
     def test_evidence_only_whitelisted_fields(self):
@@ -17,6 +17,13 @@ class BriefTests(unittest.IsolatedAsyncioTestCase):
         b=fallback_brief({"symbol":"AAPL","momentum_20_percent":3.5})
         self.assertEqual(b["status"],"evidence_only")
         self.assertIn("do not establish a catalyst",b["potential_drivers"])
+
+    def test_parse_plain_or_fenced_json_without_accepting_prose(self):
+        payload = '{"summary":"Observed.","potential_drivers":"Investigate.","risks":"Uncertain."}'
+        self.assertEqual(parse_brief_json(payload)["summary"], "Observed.")
+        self.assertEqual(parse_brief_json("```json\\n" + payload + "\\n```")["summary"], "Observed.")
+        with self.assertRaises(ValueError):
+            parse_brief_json("Explanation: " + payload)
 
     async def test_no_key_uses_deterministic_fallback(self):
         with patch.dict("os.environ",{"GROQ_API_KEY":""}):
