@@ -142,6 +142,20 @@ def compact_saved_brief(data):
             "conditions_met": _clean_int(row.get("conditions_met")),
             "conditions_total": _clean_int(row.get("conditions_total")),
         })
+    coverage = stocks.get("rolling_coverage_24h")
+    if not isinstance(coverage, dict):
+        coverage = {}
+    safe_coverage = {
+        "status": _safe_string(coverage.get("status"), 30),
+        "scans_recorded_24h": _clean_int(coverage.get("scans_recorded_24h")),
+        "last_scan_age_minutes": _clean_int(coverage.get("last_scan_age_minutes")),
+        "directory_pages_touched_24h": _clean_int(coverage.get("directory_pages_touched_24h")),
+        "directory_pages_total": _clean_int(coverage.get("directory_pages_total")),
+        "unique_history_symbols_24h": _clean_int(coverage.get("unique_history_symbols_24h")),
+        "history_analyses_24h": _clean_int(coverage.get("history_analyses_24h")),
+        "snapshot_symbols_requested_24h": _clean_int(coverage.get("snapshot_symbols_requested_24h")),
+        "scope": "directory_pages_are_samples_not_full_market_analysis",
+    }
     return {
         "source": "Stored Sentinel scans (not a live quote)",
         "generated_at": _safe_string(data.get("generated_at"), 50),
@@ -152,6 +166,7 @@ def compact_saved_brief(data):
             "age_seconds": _clean_int(stocks.get("age_seconds")),
             "symbols_analyzed": _clean_int(stocks.get("analyzed_count")),
             "candidate_count": _clean_int(stocks.get("candidate_count")),
+            "rolling_coverage_24h": safe_coverage,
             "candidates": candidates,
         },
         "crypto": {
