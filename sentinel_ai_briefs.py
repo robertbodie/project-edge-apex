@@ -59,7 +59,7 @@ def parse_brief_json(content):
     if not isinstance(content, str):
         raise ValueError("Invalid AI brief response type")
     value = content.strip()
-    fenced = re.fullmatch(r"```(?:json)?\\s*\\n(.*?)\\n```", value, flags=re.IGNORECASE | re.DOTALL)
+    fenced = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n```", value, flags=re.IGNORECASE | re.DOTALL)
     if fenced:
         value = fenced.group(1).strip()
     result = json.loads(value)
