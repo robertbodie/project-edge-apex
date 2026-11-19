@@ -140,8 +140,8 @@ class RecoveryTests(unittest.TestCase):
     def test_recovery_is_authenticated_and_broker_order_free(self):
         from sentinel_recovery import router
         self.assertEqual(router.prefix,"/api/sentinel")
-        self.assertIn("/recovery",[r.path for r in router.routes])
-        self.assertIn("/recovery/status",[r.path for r in router.routes])
+        self.assertIn("/api/sentinel/recovery",[r.path for r in router.routes])
+        self.assertIn("/api/sentinel/recovery/status",[r.path for r in router.routes])
         app_source=Path("app.py").read_text(encoding="utf-8")
         self.assertIn("app.include_router(sentinel_recovery_router, dependencies=[Depends(token_check)])",
                       app_source)
