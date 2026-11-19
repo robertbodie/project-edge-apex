@@ -54,6 +54,20 @@ def fallback_brief(evidence):
             "evidence": evidence, "trading_enabled": False}
 
 
+def parse_brief_json(content):
+    """Accept a JSON object or a single fenced JSON object; reject extra prose."""
+    if not isinstance(content, str):
+        raise ValueError("Invalid AI brief response type")
+    value = content.strip()
+    fenced = re.fullmatch(r"```(?:json)?\\s*\\n(.*?)\\n```", value, flags=re.IGNORECASE | re.DOTALL)
+    if fenced:
+        value = fenced.group(1).strip()
+    result = json.loads(value)
+    if not isinstance(result, dict):
+        raise ValueError("Invalid AI brief response shape")
+    return result
+
+
 async def enrich_with_ai(payload, *, max_briefs=3, client_factory=httpx.AsyncClient):
     key = os.getenv("GROQ_API_KEY", "").strip()
     candidates = payload.get("candidates", [])
@@ -99,7 +113,7 @@ async def enrich_with_ai(payload, *, max_briefs=3, client_factory=httpx.AsyncCli
                             "temperature": 0.1, "max_completion_tokens": 300})
                 response.raise_for_status()
                 content = response.json()["choices"][0]["message"]["content"]
-                raw = json.loads(content)
+                raw = parse_brief_json(content)
             if not isinstance(raw, dict) or any(not isinstance(raw.get(k), str) or not raw[k].strip() or len(raw[k]) > 550
                 for k in ("summary", "potential_drivers", "risks")):
                 raise ValueError("Invalid AI brief")
