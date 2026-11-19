@@ -58,6 +58,19 @@ class MobileSmokeTests(unittest.TestCase):
         self.assertIn("$('scan').click()", self.js)
         self.assertIn("Scan opportunities", self.js)
 
+    def test_apex_ai_page_allows_document_scrolling(self):
+        # Automated brief + decision maps are above chat; a fixed viewport
+        # with overflow hidden clipped the lower sections on iPhone Safari.
+        active = self.html.split("#research:not(.hidden){", 1)[1].split("}", 1)[0]
+        self.assertIn("position:relative", active)
+        self.assertIn("overflow:visible", active)
+        self.assertNotIn("position:fixed", active)
+        self.assertNotIn("overflow:hidden", active)
+        chat = self.html.split("#research .apex-conversation{", 1)[1].split("}", 1)[0]
+        self.assertIn("overscroll-behavior:auto", chat)
+        self.assertIn("-webkit-overflow-scrolling:touch", chat)
+        self.assertIn(".foot{position:fixed", self.html)
+
     def test_no_token_persistence_in_browser_storage(self):
         self.assertNotIn("localStorage", self.js)
         self.assertNotIn("sessionStorage", self.js)
