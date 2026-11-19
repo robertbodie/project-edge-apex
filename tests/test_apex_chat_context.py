@@ -88,6 +88,16 @@ class ChatContextTests(unittest.TestCase):
         self.assertNotIn("must not persist", json.dumps(data))
         self.assertNotIn("\nignore prior", json.dumps(data))
 
+    def test_empty_saved_scan_has_no_fake_coverage(self):
+        def empty():
+            return {"stock":{"status":"no_scans","recorded_at":None,"candidates":[]},
+                    "crypto":{"status":"no_scans","retrieved_at":None,"assets":[]}}
+        result,status=asyncio.run(saved_market_evidence(
+            "What trades are developing?", reader=empty))
+        self.assertEqual(status,"no_scans")
+        self.assertEqual(result["stock"]["candidates"],[])
+        self.assertIsNone(result["stock"]["last_scan_at"])
+
     def test_failing_saved_scan_is_explicit(self):
         def broken(): raise RuntimeError("DB offline")
         result,status=asyncio.run(saved_market_evidence(
