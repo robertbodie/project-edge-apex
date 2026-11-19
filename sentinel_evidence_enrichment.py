@@ -131,7 +131,7 @@ async def enrich_stock_news(payload, *, fetcher=fetch_recent_news, max_candidate
         articles, status = [], "unavailable"
     for candidate in selected:
         symbol = candidate["symbol"]
-        subset = [dict(x) for x in articles if isinstance(x, dict) and symbol in x.get("symbols", [])][:3]
+        subset = [dict(x) for x in articles if isinstance(x, dict) and symbol in x.get("symbols", [])][:8]
         candidate["news_evidence"] = {
             "status": "headlines_found" if subset else status if status != "retrieved" else "no_recent_headlines",
             "source": "Alpaca News", "headlines": subset,
