@@ -71,6 +71,14 @@ class MobileSmokeTests(unittest.TestCase):
         self.assertIn("-webkit-overflow-scrolling:touch", chat)
         self.assertIn(".foot{position:fixed", self.html)
 
+    def test_paper_outcomes_connected_and_refreshed(self):
+        for control in ("brokerMatchedTrades", "brokerMatchedPnl",
+                        "brokerReviewCount", "brokerOutcomesStatus",
+                        "brokerOutcomeRows"):
+            self.assertIn(control, self.parser.ids)
+        self.assertIn("/api/paper-autopilot/outcomes", self.js)
+        self.assertIn("void loadPaperOutcomes()", self.js)
+
     def test_no_token_persistence_in_browser_storage(self):
         self.assertNotIn("localStorage", self.js)
         self.assertNotIn("sessionStorage", self.js)
