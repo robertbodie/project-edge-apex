@@ -134,6 +134,44 @@ class MobileSmokeTests(unittest.TestCase):
         self.assertIn("Decision memory", self.html)
         self.assertIn("All labels are research only", self.html)
 
+    def test_apex_focused_navigation_preserves_deep_research_and_chat(self):
+        ids=set(self.parser.ids)
+        for name in ("apexHomePane","apexMarketsPane","apexChatPane",
+                     "apexHomeExplore","apexHomeAsk","apexPrimaryTakeaway",
+                     "apexHomeMarkets","apexDepthVault","apexDepthContents",
+                     "apexMarketsLead"):
+            self.assertIn(name,ids)
+        for mode in ("home","markets","chat"):
+            self.assertIn(f'data-apex-mode="{mode}"',self.html)
+        self.assertIn("setupApexShell();",self.js)
+        self.assertIn("showApexShell('home')",self.js)
+        self.assertIn("markets.insertBefore(node,$('apexDepthVault'))",self.js)
+        self.assertIn("chat.appendChild(assistant)",self.js)
+        self.assertIn("source.append(sourceSummary,$('apexAutoBrief'),$('apexBriefUpdated'))",self.js)
+        self.assertIn("showApexShell('chat');askApex(item.question)",self.js)
+        self.assertIn("stock.status==='saved_scan'",self.js)
+        self.assertIn("crypto.status==='saved_scan'",self.js)
+        self.assertIn("No verified, current ideas to highlight",self.js)
+
+    def test_broker_progressive_disclosure_and_real_observed_equity_only(self):
+        ids=set(self.parser.ids)
+        for name in ("brokerSessionChart","brokerEquityChange",
+                     "brokerReadinessRecheck","brokerReadinessBadge"):
+            self.assertIn(name,ids)
+        self.assertIn("setupBrokerShell();",self.js)
+        self.assertIn("brokerEquityHistory=[]",self.js)
+        self.assertIn("updateBrokerSessionChart(d.equity)",self.js)
+        self.assertIn("Session-only equity samples",self.html)
+        self.assertIn("if(data.length<2)",self.js)
+        self.assertIn("group(safety,null,'brokerSafetyDetails'",self.js)
+        self.assertIn("group($('brokerPositions'),document.getElementById('brokerActivityDetails')",self.js)
+        self.assertIn("loadBrokerReadiness",self.js)
+        self.assertIn("Not verified",self.js)
+        self.assertIn("readiness.ready_for_unattended_paper_execution===true",self.js)
+        self.assertIn("Viewing or refreshing never authorizes orders",self.js)
+        self.assertNotIn("sessionStorage",self.js)
+        self.assertNotIn("localStorage",self.js)
+
     def test_no_token_persistence_in_browser_storage(self):
         self.assertNotIn("localStorage", self.js)
         self.assertNotIn("sessionStorage", self.js)
