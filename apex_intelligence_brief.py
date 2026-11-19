@@ -10,6 +10,7 @@ import logging
 from fastapi import APIRouter, HTTPException
 from sentinel_history import connection
 from sentinel_stock_rotation import coverage_report
+from apex_decision_engine import VERSION as DECISION_VERSION, crypto_research_decisions
 
 router = APIRouter(prefix="/api/apex", tags=["apex-intelligence"])
 log = logging.getLogger("edge-apex.brief")
@@ -83,7 +84,25 @@ def _stock_record(row, now):
             "research_provenance": "GROQ_UNVERIFIED" if brief.get("status") == "ai_generated_unverified_interpretation" else "DETERMINISTIC_OR_UNAVAILABLE",
             "execution_confirmed": False,
         })
+    persisted = payload.get("apex_decision_engine")
+    if not isinstance(persisted,dict) or persisted.get("version")!=DECISION_VERSION:
+        persisted = None
     return {
+        "decision_engine": ({
+            "status":"stored_stale" if stale else "stored",
+            "version":DECISION_VERSION,
+            "evaluated_at":persisted.get("evaluated_at"),
+            "counts":persisted.get("counts", {}),
+            "decisions":(persisted.get("decisions") or [])[:12],
+            "execution_authorized":False,
+            "trading_enabled":False,
+        } if persisted else {
+            "status":"not_yet_recorded",
+            "counts":{"PAPER_TEST_CANDIDATE":0,"WATCH":0,"REJECT":0},
+            "decisions":[],
+            "execution_authorized":False,
+            "trading_enabled":False,
+        }),
         "status": "stale" if stale else "saved_scan",
         "recorded_at": row["recorded_at"].isoformat(),
         "age_seconds": age,
@@ -126,6 +145,9 @@ def _crypto_record(row, now):
             "conditions_total": item.get("conditions_total") if type(item.get("conditions_total")) is int else None,
         })
     return {
+        "research_decisions": crypto_research_decisions(
+            payload["assets"], scan_at=row["retrieved_at"].isoformat(), now=now),
+        "decision_scope":"watch_or_reject_only_no_crypto_paper_authorization",
         "status": "stale" if age > 3 * 3600 else "saved_scan",
         "retrieved_at": row["retrieved_at"].isoformat(),
         "age_seconds": age,
@@ -159,6 +181,15 @@ def build_persisted_brief(stock_row=None, crypto_row=None, *, now=None,
         market_summary = "No saved stock discovery is available yet."
     if not fresh_crypto:
         market_summary += " Crypto research is stale or unavailable."
+    if not fresh_stock or stock.get("decision_engine",{}).get("status") != "stored":
+        market_summary += " Apex decision memory is missing or stale until a new saved research scan runs."
+    else:
+        decision_counts = stock["decision_engine"].get("counts", {})
+        market_summary += (
+            f" Apex research decisions: {decision_counts.get('PAPER_TEST_CANDIDATE',0)} "
+            f"paper-test candidate(s), {decision_counts.get('WATCH',0)} watch, "
+            f"{decision_counts.get('REJECT',0)} rejected; no execution authorized."
+        )
     return {
         "mode": "PERSISTED_RESEARCH",
         "research_only": True,
@@ -201,3 +232,50 @@ def get_persisted_brief():
     except Exception as exc:
         log.error("Persisted Apex briefing unavailable: %s", type(exc).__name__)
         raise HTTPException(503, "Saved Apex intelligence is unavailable") from exc
+
+
+@router.get("/decision-history")
+def get_persisted_decision_history():
+    """Read research verdicts as originally recorded; never recompute old scans."""
+    try:
+        with connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""SELECT recorded_at,payload FROM public.sentinel_stock_scans
+                    ORDER BY recorded_at DESC,id DESC LIMIT 16""")
+                rows=cur.fetchall()
+        snapshots=[]
+        for row in rows:
+            raw=row.get("payload")
+            if not isinstance(raw,dict):
+                continue
+            item=raw.get("apex_decision_engine")
+            if not isinstance(item,dict) or item.get("version")!=DECISION_VERSION:
+                continue
+            decisions=item.get("decisions")
+            if not isinstance(decisions,list):
+                continue
+            snapshots.append({
+                "scan_recorded_at":row["recorded_at"].isoformat(),
+                "engine_evaluated_at":item.get("evaluated_at"),
+                "counts":item.get("counts",{}),
+                "decisions":[{
+                    "symbol":d.get("symbol"),"label":d.get("label"),
+                    "priority_points":d.get("priority_points"),
+                    "reasons":d.get("reasons",[])[:5],
+                    "contradictions":d.get("contradictions",[])[:4],
+                    "data_gaps":d.get("data_gaps",[])[:4],
+                } for d in decisions[:8] if isinstance(d,dict)],
+            })
+            if len(snapshots)>=12:
+                break
+        return {"mode":"PERSISTED_RESEARCH_DECISIONS",
+                "version":DECISION_VERSION,
+                "recent_snapshots":snapshots,
+                "snapshots_with_decisions":len(snapshots),
+                "history_scope":"last_16_stock_scans_max_12_decision_records",
+                "retroactive_backfill":False,
+                "execution_authorized":False,
+                "trading_enabled":False}
+    except Exception as exc:
+        log.warning("Apex decision history unavailable: %s",type(exc).__name__)
+        raise HTTPException(503,"Saved research decision history unavailable") from exc

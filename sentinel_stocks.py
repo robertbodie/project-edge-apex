@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 from sentinel_history import connection
 from liquidity_first_discovery import discover_liquidity
 from sentinel_broad_discovery import broad_priority_discovery
+from apex_decision_engine import evaluate_stock_scan
 from sentinel_filings import filings as lookup_filings
 from sentinel_ai_briefs import enrich_with_ai
 from sentinel_insiders import summarize_insider_filings
@@ -46,6 +47,8 @@ def summarize(payload):
             "conditions_total": x.get("conditions_total"),
             "existing_breakout_strategy": x.get("existing_breakout_strategy"),
             "prefilter_priority": x.get("prefilter_priority"),
+            "resistance_20": x.get("resistance_20"),
+            "support_20": x.get("support_20"),
         })
     return {
         "candidates": items,
@@ -148,6 +151,9 @@ async def run_stock_scan():
         payload = await enrich_fundamentals(payload)
         payload = await enrich_stock_news(payload)
         payload = await enrich_with_ai(payload)
+        # Freeze the research verdict inside the scan payload in the same
+        # durable insert. Historical decisions are never silently recomputed.
+        payload = evaluate_stock_scan(payload)
         with connection() as conn:
             with conn.cursor() as cur:
                 cur.execute("""INSERT INTO public.sentinel_stock_scans (payload)
@@ -164,6 +170,7 @@ async def run_stock_scan():
                 "snapshot_symbols_received": payload["coverage"]["snapshot_symbols_received"],
                 "snapshot_valid_prefilter_count": payload["coverage"]["snapshot_valid_prefilter_count"],
                 "discovery_mode": payload["discovery_mode"],
+                "apex_decision_counts": payload["apex_decision_engine"]["counts"],
                 "trading_enabled": False}
     except Exception:
         log.exception("Background stock discovery failed")

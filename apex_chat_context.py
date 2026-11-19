@@ -168,6 +168,29 @@ def compact_saved_brief(data):
         "last_scan_prefilter_valid": _clean_int(coverage.get("last_scan_prefilter_valid")),
         "scope": "directory_pages_are_samples_not_full_market_analysis",
     }
+    stored_decisions = stocks.get("decision_engine") or {}
+    if not isinstance(stored_decisions,dict):
+        stored_decisions = {}
+    compact_decisions = []
+    for decision in (stored_decisions.get("decisions") or [])[:6]:
+        if not isinstance(decision,dict):
+            continue
+        name = decision.get("symbol")
+        label = decision.get("label")
+        if not isinstance(name,str) or not SYMBOL_PATTERN.fullmatch(name):
+            continue
+        if label not in ("WATCH","REJECT","PAPER_TEST_CANDIDATE"):
+            continue
+        compact_decisions.append({
+            "symbol":name,"label":label,
+            "priority_points":_clean_int(decision.get("priority_points")),
+            "reasons":[_safe_string(s,70) for s in
+                       (decision.get("reasons") or [])[:4] if isinstance(s,str)],
+            "contradictions":[_safe_string(s,70) for s in
+                              (decision.get("contradictions") or [])[:4] if isinstance(s,str)],
+            "data_gaps":[_safe_string(s,70) for s in
+                         (decision.get("data_gaps") or [])[:4] if isinstance(s,str)],
+        })
     return {
         "source": "Stored Sentinel scans (not a live quote)",
         "generated_at": _safe_string(data.get("generated_at"), 50),
@@ -179,6 +202,12 @@ def compact_saved_brief(data):
             "symbols_analyzed": _clean_int(stocks.get("analyzed_count")),
             "candidate_count": _clean_int(stocks.get("candidate_count")),
             "rolling_coverage_24h": safe_coverage,
+            "apex_research_decisions": {
+                "status":_safe_string(stored_decisions.get("status"),40),
+                "evaluated_at":_safe_string(stored_decisions.get("evaluated_at"),50),
+                "decisions":compact_decisions,
+                "paper_test_candidate_does_not_authorize_order":True,
+            },
             "latest_analysis_funnel": {
                 "snapshot_requested": _clean_int((stocks.get("funnel") or {}).get("snapshots_requested")),
                 "snapshot_received": _clean_int((stocks.get("funnel") or {}).get("snapshots_received")),
