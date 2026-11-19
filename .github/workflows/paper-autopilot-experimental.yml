@@ -1,0 +1,26 @@
+name: EDGE paper execution tick
+on:
+  schedule:
+    - cron: '15 15 * * 1-5'
+    - cron: '15 18 * * 1-5'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      EDGE_AUTOPILOT_URL: ${{ secrets.EDGE_AUTOPILOT_URL }}
+      EDGE_APPROVAL_TOKEN: ${{ secrets.EDGE_APPROVAL_TOKEN }}
+    steps:
+      - name: Invoke paper-only tick
+        shell: bash
+        run: |
+          test -n "$EDGE_AUTOPILOT_URL" && test -n "$EDGE_APPROVAL_TOKEN" || { echo 'Configure required GitHub secrets'; exit 1; }
+          case "$EDGE_AUTOPILOT_URL" in https://*) ;; *) echo 'HTTPS required'; exit 1 ;; esac
+          curl --fail --silent --show-error --max-time 120 --request POST \
+            --header "X-EDGE-TOKEN: $EDGE_APPROVAL_TOKEN" \
+            --header 'Content-Type: application/json' --data '{}' \
+            "$EDGE_AUTOPILOT_URL/api/paper-autopilot/experimental-tick" \
+            | python -c 'import json,sys; d=json.load(sys.stdin); print("Paper tick:",d.get("status")); print("Order outcomes:",[(x.get("symbol"),x.get("status")) for x in d.get("orders",[])])'
