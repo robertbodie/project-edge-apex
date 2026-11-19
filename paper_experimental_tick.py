@@ -59,6 +59,9 @@ async def experimental_paper_tick(*, connection_factory, scanner=None,
     for signal in scan.get("candidates",[]):
         if signal.get("confirmed") is not True:
             continue
+        if os.getenv("EDGE_PAPER_ALLOW_PRIOR_CLOSE_LIMITS","").lower()!="true":
+            results.append({"symbol":signal.get("symbol"),"status":"BLOCKED_STALE_ENTRY_REFERENCE"})
+            continue
         fresh=reader()
         fresh_account=fresh.get("account")
         if not isinstance(fresh_account,dict) or fresh_account.get("status")!="ACTIVE" or fresh_account.get("trading_blocked") is not False or fresh.get("clock",{}).get("is_open") is not True:
@@ -76,7 +79,7 @@ async def experimental_paper_tick(*, connection_factory, scanner=None,
         proposal=propose_paper_order(signal=signal,snapshot=fresh,
             paper_enabled=True,strategy_validated=True,
             daily_realized_pnl=min(0.0,current-prior),
-            session_key=signal["signal_bar"]+":experimental-paper-v1")
+            session_key=str(signal["signal_bar"])+":experimental-paper-v1")
         if not proposal.approved:
             results.append({"symbol":signal.get("symbol"),"status":"BLOCKED","reasons":proposal.reasons})
             continue
