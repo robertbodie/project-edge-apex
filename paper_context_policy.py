@@ -45,7 +45,7 @@ def assess_context(candidate, *, now=None):
     score = 0
     if news.get("status") not in ("headlines_found", "no_recent_headlines"):
         reasons.append("news_coverage_unavailable")
-    for article in (news.get("headlines") or [])[:3]:
+    for article in (news.get("headlines") or [])[:8]:
         if not isinstance(article, dict):
             continue
         headline = article.get("headline")
