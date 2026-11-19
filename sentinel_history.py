@@ -63,6 +63,57 @@ def history(limit: int = Query(12, ge=1, le=48)):
         raise HTTPException(503, "Sentinel history unavailable")
 
 
+def build_feed(rows, *, now=None):
+    """Build evidence-backed research changes from stored snapshots."""
+    from datetime import datetime, timezone
+    now = now or datetime.now(timezone.utc)
+    if not rows:
+        return {"status": "no_scans", "items": [], "scan_count": 0,
+                "research_only": True, "trading_enabled": False}
+    latest = rows[0]
+    latest_time = latest["retrieved_at"]
+    if (now - latest_time).total_seconds() > 3 * 3600:
+        return {"status": "stale", "items": [], "scan_count": len(rows),
+                "last_scan_at": latest_time.isoformat(),
+                "research_only": True, "trading_enabled": False}
+    items = []
+    # Pairwise chronological comparisons; newest changes appear first.
+    for current, previous in zip(rows, rows[1:]):
+        try:
+            result = compare_scans(previous["payload"], current["payload"],
+                                   now=current["retrieved_at"])
+        except (ValueError, TypeError, KeyError):
+            continue
+        for change in result["changes"]:
+            items.append({
+                **change, "observed_at": current["retrieved_at"].isoformat(),
+                "scan_id": current["id"],
+                "source": "Coinbase Exchange public hourly candles",
+                "evidence_type": "technical_conditions",
+                "not_a_recommendation": True,
+            })
+    return {"status": "ready" if len(rows) > 1 else "awaiting_second_scan",
+            "items": items[:50], "scan_count": len(rows),
+            "last_scan_at": latest_time.isoformat(),
+            "research_only": True, "trading_enabled": False}
+
+
+@router.get("/feed")
+def feed(limit: int = Query(12, ge=2, le=48)):
+    """Recent meaningful technical changes; no fabricated news or predictions."""
+    try:
+        with connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""SELECT id, retrieved_at, payload
+                    FROM public.sentinel_snapshots
+                    ORDER BY retrieved_at DESC, id DESC LIMIT %s""", (limit,))
+                rows = cur.fetchall()
+        return build_feed(rows)
+    except Exception:
+        log.exception("Sentinel feed unavailable")
+        raise HTTPException(503, "Sentinel feed unavailable")
+
+
 @router.post("/run")
 async def run():
     """On-demand scan now; intended as the entry point for a future scheduler."""
