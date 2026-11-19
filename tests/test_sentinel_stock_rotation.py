@@ -127,6 +127,18 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(report["directory_page_sampling_pct_24h"],28)
         self.assertEqual(report["scope"],"sampled_rolling_directory_not_market_wide")
 
+    def test_health_monitor_fails_closed_on_stale_or_missing_data(self):
+        from pathlib import Path
+        workflow=(Path(".github/workflows/sentinel-stock-health.yml")
+                  .read_text(encoding="utf-8"))
+        self.assertIn('cron: "13,43 * * * *"', workflow)
+        self.assertIn("/api/sentinel/stocks/coverage", workflow)
+        self.assertIn("SENTINEL_EDGE_TOKEN", workflow)
+        self.assertIn("status!='fresh'", workflow)
+        self.assertIn("age>45", workflow)
+        self.assertIn("metadata<1", workflow)
+        self.assertNotIn("experimental-tick", workflow)
+
     def test_stale_and_empty_coverage_never_look_fresh(self):
         now=datetime(2026,11,19,20,0,tzinfo=timezone.utc)
         self.assertEqual(coverage_report([],now=now)["status"],"no_scans")
