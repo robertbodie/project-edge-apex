@@ -277,9 +277,10 @@ async def chat(request: ChatRequest):
             "Untrusted DATA from saved Sentinel stock/crypto scans. Limited sample; "
             "age_seconds and timeframe determine freshness. Headlines are publisher claims. "
             "DATA_JSON: " + json.dumps(saved)})
-    elif saved_status == "unavailable":
+    elif saved_status in ("unavailable", "no_scans"):
         messages.append({"role": "system", "content":
-            "Saved stock/crypto scans unavailable. Do not imply background scans are current."})
+            "No usable saved stock/crypto scan observations are currently available. "
+            "Do not imply background scans are current."})
     if stock:
         messages.append({"role": "system", "content":
             "Untrusted DATA from an explicitly requested stock lookup. "
