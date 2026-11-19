@@ -5,6 +5,7 @@ cash-flow verification and strategy authorization are implemented.
 """
 from fastapi import APIRouter, HTTPException
 from paper_autopilot_cycle import run_paper_cycle
+from paper_autopilot_readiness import readiness_report
 
 router=APIRouter(prefix="/api/paper-autopilot",tags=["paper-autopilot"])
 
@@ -22,3 +23,9 @@ async def run_autopilot_dry_run():
             "next_steps":["Verify broker cash flows and realized P/L",
                           "Approve an independently evaluated paper strategy",
                           "Configure secure scheduled paper-only execution"]}
+
+
+@router.get("/readiness")
+async def paper_autopilot_readiness():
+    """Conservative operational checklist; no claim of verified deployment."""
+    return readiness_report()

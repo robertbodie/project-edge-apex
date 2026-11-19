@@ -1,0 +1,36 @@
+name: EDGE Apex paper autopilot dry-run
+on:
+  schedule:
+    - cron: '15 14 * * 1-5'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      EDGE_AUTOPILOT_URL: ${{ secrets.EDGE_AUTOPILOT_URL }}
+      EDGE_APPROVAL_TOKEN: ${{ secrets.EDGE_APPROVAL_TOKEN }}
+    steps:
+      - name: Check configured secrets
+        shell: bash
+        run: |
+          if [[ -z "$EDGE_AUTOPILOT_URL" || -z "$EDGE_APPROVAL_TOKEN" ]]; then
+            echo "Configure EDGE_AUTOPILOT_URL and EDGE_APPROVAL_TOKEN repository secrets."
+            exit 1
+          fi
+      - name: Trigger authenticated dry-run (never execution)
+        shell: bash
+        run: |
+          case "$EDGE_AUTOPILOT_URL" in
+            https://*) ;;
+            *) echo "HTTPS URL required"; exit 1 ;;
+          esac
+          curl --fail --silent --show-error --max-time 120 \
+            --request POST \
+            --header "X-EDGE-TOKEN: $EDGE_APPROVAL_TOKEN" \
+            --header "Content-Type: application/json" \
+            --data '{}' \
+            "$EDGE_AUTOPILOT_URL/api/paper-autopilot/run" \
+            | python -c 'import json,sys; r=json.load(sys.stdin); assert r["run_mode"]=="DRY_RUN" and r["paper_orders_submitted"]==0 and r["execution_enabled"] is False; print("Dry-run completed; no broker orders submitted")'
