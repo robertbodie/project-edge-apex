@@ -152,3 +152,54 @@ Groq and SEC availability. Background research cannot authorize a trade.
 The legacy `/api/breakout/discover-liquidity` endpoint remains available
 for comparison and rollback. Validate production after deployment by
 inspecting GitHub Actions stored scan results and the rolling coverage endpoint.
+
+## Stale research auto-recovery (no manual refresh)
+
+The React-free existing Apex iPhone page polls read-only saved research. Once
+authenticated, when either source is stale, it now sends a **separate**
+`POST /api/sentinel/recovery` request at most once per 15 minutes in that
+browser session. The route uses the existing EDGE token dependency and asks
+PostgreSQL to atomically reserve a per-source 15-minute recovery cooldown.
+Only a successfully reserved source gets a FastAPI post-response task that
+calls the **existing research-only** Sentinel stock or Coinbase scan. The
+worker re-reads source timestamps to skip unnecessary work if a scheduled
+scan just finished. A research scan must return a persisted integer run ID
+and explicitly report trading disabled before its recovery is recorded as
+succeeded. All provider failures remain unverified and are logged without
+secrets. An HTTP 200 response to recovery means **queued**, not completed.
+
+`GET /api/sentinel/recovery/status` reports bounded read-only per-source
+freshness, latest saved UTC timestamps and most recent recovery attempt
+status. The public paper-only `GET /api/health` exposes a non-secret,
+optional Render git commit prefix so a maintainer can verify whether the
+deployment actually includes this capability. The route cannot submit,
+cancel or authorize Alpaca paper or live orders.
+
+This is a best-effort user-session rescue mechanism; it **does not**
+replace GitHub Actions, run while the app and service are stopped, or
+guarantee continuous real-time observations. Render may stop background
+tasks if a worker restarts. Recoverable failures are retried only after
+the persisted cooldown expires. Provider entitlement/timeframe limits
+and source timestamps still determine evidence validity. Never treat
+the queued status as a live trade signal.
+
+### Operational deployment checks
+
+1. Confirm the Render backend service is deployed and its public
+   `/api/health` returns `research_recovery_route: true` and a
+   matching `deployed_revision` when Render provides the commit ID.
+2. Connect Apex on iPhone and visit the For you tab. If stock or crypto
+   sources are stale, its Source Times disclosure reports if a recovery
+   was queued/cooling down/unavailable. Do not use stale candidates.
+3. Inspect the authenticated `/api/sentinel/recovery/status` and
+   `/api/sentinel/stocks/coverage` after successful saved research.
+   Verify source timestamps advance rather than trusting UI animation.
+4. GitHub Actions `sentinel-stocks.yml` and `sentinel-hourly.yml`
+   remain best-effort 15-minute schedules. The apparent absence of
+   scheduled runs cannot be fixed solely by adding an endpoint. Verify
+   Actions workflow enablement and cron delivery in GitHub settings.
+5. The paper DRY RUN workflow now prefers the existing Sentinel backend
+   origin/token pair, validates a paper-only health response, reports
+   bad origin/auth/HTTP 404 separately, and **never authorizes an order**.
+   If the old EDGE-only URL was stale, check and correct its repository
+   secret. Never paste tokens into a chat or issue.
