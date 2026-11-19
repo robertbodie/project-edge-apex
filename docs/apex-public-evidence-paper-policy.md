@@ -1,0 +1,64 @@
+# EDGE Apex public-evidence filter (experimental Alpaca paper only)
+
+## Intent
+
+EDGE Apex will not merely *display* fundamental, news and insider research.
+When a **confirmed technical daily breakout** appears, the experimental paper
+runner gathers additional public evidence before proposing the trade:
+
+1. Alpaca public stock-news headlines (up to eight retained per symbol).
+2. SEC XBRL issuer-reported financial facts for individual companies.
+3. SEC EDGAR Form 4 public insider transactions when documents and XML are available.
+4. Existing broker, closed-bar signal, fresh IEX price, position-sizing and
+   loss-limit protections, all rechecked on the actual order path.
+
+Only publicly available disclosures are used. The app does not have access to
+material nonpublic information.
+
+## Mechanical selection policy
+
+- A **recent unverified headline** containing high-impact event keywords
+  (bankruptcy, delisting, trading halt, going concern, fraud investigation)
+  results in a paper-only **HOLD for review**, not a claim that the event occurred.
+- If the Alpaca news API is unavailable, the paper entry is **blocked**, not
+  interpreted as "no bad news."
+- Individual-stock entries require returned SEC financial metrics status.
+  A quarterly net margin below -20% blocks experimental entry; a positive
+  reported margin adds one **research-ranking point**. Liabilities/assets
+  up to 0.6 adds one point; more than 1 adds a review note, not a definitive
+  rejection (different industries have different normal balance sheets).
+- A **verified, dated public Form 4 open-market purchase** from the prior
+  90 days adds at most one ranking point. Sales, grants and unverified filing
+  metadata are not treated as bearish or bullish predictions.
+- SPY, QQQ and IWM are ETFs: single-company XBRL and Form 4 checks do not apply;
+  news coverage is still required.
+- The engine evaluates at most three technical candidates per tick to bound
+  external requests, reports omitted candidates and then prioritizes eligible
+  candidates by the evidence points described above.
+- Missing evidence is never a positive signal. Missing required news or company
+  financial coverage prevents that experimental paper entry.
+- This can substantially **reduce trade frequency**, particularly if Alpaca
+  news access or SEC_USER_AGENT configuration is incomplete.
+
+All rules are experimental **risk filters and research ordering**, not proven
+alpha, calibrated probabilities, or independently tested strategy validation.
+Only Alpaca **paper** orders are authorized by the existing server flags.
+Nothing in the change adds live-money execution or modifies the original
+0.5% risk budget / three-position limit / loss guard.
+
+## Data provenance and monitoring
+
+The existing scheduled Sentinel stock scan now attempts bounded financial/news
+enrichment, preserves public insider-form parsing, and provides each source's
+availability status in the saved AI briefing. The paper execution tick obtains
+fresh context separately **at decision time** for confirmed breakout candidates.
+Do not equate an old stored briefing with the current execution decision.
+
+GitHub Actions logs the paper context eligibility, source coverage and blocked
+reasons. The broker activity dashboard remains the authority for actual orders
+and fills. No recorded order => no broker-confirmed trade.
+
+Review execution rejects, evidence outages, false negatives, slippage and
+paper returns over a meaningful forward-testing sample before changing filters
+or claiming they improve results. An independent news story is not independently
+verified solely because Alpaca distributes its headline.
