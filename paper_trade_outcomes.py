@@ -175,7 +175,7 @@ def reconcile_recent_paper_trades(*, claims_reader, orders_reader=paper_orders):
         "broker_match_count": len(closed),
         "unverified_count": sum(r["state"] == "REVIEW_REQUIRED" for r in rows),
         "closed_trade_count": len(closed),
-        "matched_gross_pnl": round(sum(r["gross_realized_pnl"] for r in closed), 4),
+        "matched_gross_pnl": round(sum(r["gross_realized_pnl"] for r in closed), 4) if closed else None,
         "matched_gross_wins": sum(r["gross_realized_pnl"] > 0 for r in closed),
         "trades": rows,
         "performance_note": (
