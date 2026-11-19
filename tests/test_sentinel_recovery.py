@@ -138,12 +138,13 @@ class RecoveryTests(unittest.TestCase):
         record.assert_called_once_with("crypto","SUCCEEDED",NOW)
 
     def test_recovery_is_authenticated_and_broker_order_free(self):
-        endpoints={route.path:route for route in app.routes
-                   if hasattr(route,"path") and hasattr(route,"dependant")}
-        for path in ("/api/sentinel/recovery","/api/sentinel/recovery/status"):
-            self.assertIn(path,endpoints)
-            self.assertIn(token_check,[item.call for item in
-                                      endpoints[path].dependant.dependencies])
+        from sentinel_recovery import router
+        self.assertEqual(router.prefix,"/api/sentinel")
+        self.assertIn("/recovery",[r.path for r in router.routes])
+        self.assertIn("/recovery/status",[r.path for r in router.routes])
+        app_source=Path("app.py").read_text(encoding="utf-8")
+        self.assertIn("app.include_router(sentinel_recovery_router, dependencies=[Depends(token_check)])",
+                      app_source)
         text=Path("sentinel_recovery.py").read_text(encoding="utf-8")
         for forbidden in ("alpaca_paper_broker","paper_order_claims",
                           "experimental_paper_tick","submit_order("):
