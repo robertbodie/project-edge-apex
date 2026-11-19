@@ -1,0 +1,47 @@
+name: EDGE paper performance journal sync
+on:
+  schedule:
+    # Read-only PAPER reconciliation: weekdays hourly while US markets
+    # may be trading or recently closed. Does not place orders.
+    - cron: '17 13-23 * * 1-5'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: edge-paper-performance-journal
+  cancel-in-progress: false
+jobs:
+  journal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      EDGE_AUTOPILOT_URL: ${{ secrets.EDGE_AUTOPILOT_URL }}
+      EDGE_APPROVAL_TOKEN: ${{ secrets.EDGE_APPROVAL_TOKEN }}
+    steps:
+      - name: Validate configured HTTPS origin
+        shell: bash
+        run: |
+          test -n "$EDGE_AUTOPILOT_URL" && test -n "$EDGE_APPROVAL_TOKEN" || { echo 'Missing existing EDGE secrets'; exit 1; }
+          EDGE_AUTOPILOT_URL="${EDGE_AUTOPILOT_URL%/}"
+          export EDGE_AUTOPILOT_URL
+          python -c 'import os,sys,urllib.parse; u=urllib.parse.urlsplit(os.environ["EDGE_AUTOPILOT_URL"]); good=u.scheme=="https" and bool(u.hostname) and u.path in ("","/") and not u.query and not u.fragment and not u.username and not u.password; print("Configured origin valid" if good else "Expected HTTPS origin only"); sys.exit(0 if good else 1)'
+      - name: Capture broker-verified completed paper brackets
+        shell: bash
+        run: |
+          base="${EDGE_AUTOPILOT_URL%/}"
+          status=$(curl --silent --show-error --max-time 110 \
+            --output /tmp/edge-journal-response.json --write-out '%{http_code}' \
+            --request POST --header "X-EDGE-TOKEN: $EDGE_APPROVAL_TOKEN" \
+            --header 'Accept: application/json' \
+            "$base/api/paper-autopilot/performance/sync")
+          echo "Paper journal sync HTTP status: $status"
+          test "$status" = 200 || { echo 'Reconciliation unavailable. No broker orders sent.'; exit 1; }
+          python - <<'PY'
+          import json
+          with open('/tmp/edge-journal-response.json') as f:
+              d=json.load(f)
+          assert d.get('mode') == 'ALPACA_PAPER' and d.get('execution_enabled') is False
+          print('New journaled:', d.get('captured_new'))
+          print('Matched in recent window:', d.get('confirmed_matches_in_recent_window'))
+          print('Needs review:', d.get('needs_review'))
+          PY
