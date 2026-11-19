@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     env:
-      SENTINEL_API_URL: \${{ secrets.SENTINEL_API_URL }}
-      SENTINEL_EDGE_TOKEN: \${{ secrets.SENTINEL_EDGE_TOKEN }}
+      SENTINEL_API_URL: ${{ secrets.SENTINEL_API_URL }}
+      SENTINEL_EDGE_TOKEN: ${{ secrets.SENTINEL_EDGE_TOKEN }}
     steps:
       - name: Validate configured authenticated endpoint
         shell: bash
@@ -27,14 +27,14 @@ jobs:
           set -euo pipefail
           test -n "$SENTINEL_API_URL" && test -n "$SENTINEL_EDGE_TOKEN" || { echo "::error::Sentinel secrets missing"; exit 1; }
           case "$SENTINEL_API_URL" in https://*) ;; *) echo "::error::Only HTTPS endpoints supported"; exit 1 ;; esac
-          SENTINEL_API_URL="\${SENTINEL_API_URL%/}"
+          SENTINEL_API_URL="${SENTINEL_API_URL%/}"
           export SENTINEL_API_URL
           python -c 'import os,sys,urllib.parse; u=urllib.parse.urlsplit(os.environ["SENTINEL_API_URL"]); valid=u.scheme=="https" and bool(u.hostname) and u.path in ("","/") and not u.query and not u.fragment and not u.username and not u.password; print("Valid HTTPS origin" if valid else "Expected HTTPS origin without /api path"); sys.exit(0 if valid else 1)'
       - name: Verify recorded stock scan freshness
         shell: bash
         run: |
           set -euo pipefail
-          base="\${SENTINEL_API_URL%/}"
+          base="${SENTINEL_API_URL%/}"
           curl --fail-with-body --silent --show-error --max-time 45 \
             --header "X-EDGE-TOKEN: $SENTINEL_EDGE_TOKEN" \
             --header "Accept: application/json" \
