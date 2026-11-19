@@ -108,6 +108,62 @@ class MultiFactorTickTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["orders"][0]["reasons"],
                          ["public_context_unavailable"])
 
+    async def test_approved_trade_is_logged_before_broker_submission(self):
+        async def context(symbol, **kwargs):
+            return {"symbol": symbol, "eligible": True,
+                    "ranking_points": 1, "block_reasons": [],
+                    "source_status": {"news": "headlines_found"}}
+        ordered = []
+        def recorder(event):
+            ordered.append("audit:" + event["status"])
+        def sender(**kwargs):
+            ordered.append("broker:send")
+            return SimpleNamespace(status="SUBMITTED", broker_order_id="paper-123")
+        def proposal(**kwargs):
+            return SimpleNamespace(approved=True, reasons=(),
+                                   order={"client_order_id": "edge-paper-test"})
+        async def one_symbol():
+            return {"candidates": [{"symbol": "AAPL", "confirmed": True,
+                    "signal_bar": "2026-11-18", "entry": 100.0,
+                    "stop": 97.0, "target": 106.0}]}
+        with patch.dict(os.environ, FLAGS, clear=True), patch(
+            "paper_experimental_tick.fresh_entry", side_effect=lambda s, **kw: s
+        ), patch("paper_experimental_tick.propose_paper_order", side_effect=proposal):
+            result = await experimental_paper_tick(
+                connection_factory=_Connection, scanner=one_symbol,
+                snapshot_reader=broker, context_retriever=context,
+                submitter=sender, decision_recorder=recorder, now=NOW)
+        self.assertEqual(ordered, [
+            "audit:APPROVED_FOR_PAPER_SUBMISSION",
+            "broker:send", "audit:SUBMITTED"])
+        self.assertEqual(result["orders"][0]["broker_order_id"], "paper-123")
+
+    async def test_audit_failure_prevents_broker_submission(self):
+        async def context(symbol, **kwargs):
+            return {"symbol": symbol, "eligible": True,
+                    "ranking_points": 1, "block_reasons": [], "source_status": {}}
+        sent = []
+        async def one_symbol():
+            return {"candidates": [{"symbol": "MSFT", "confirmed": True,
+                    "signal_bar": "2026-11-18", "entry": 100.0,
+                    "stop": 97.0, "target": 106.0}]}
+        def recorder(event):
+            if event["status"] == "APPROVED_FOR_PAPER_SUBMISSION":
+                raise RuntimeError("audit storage failed")
+        def sender(**kwargs):
+            sent.append(True)
+            return SimpleNamespace(status="SUBMITTED", broker_order_id="paper-123")
+        with patch.dict(os.environ, FLAGS, clear=True), patch(
+            "paper_experimental_tick.fresh_entry", side_effect=lambda s, **kw: s
+        ), patch("paper_experimental_tick.propose_paper_order",
+                 return_value=SimpleNamespace(approved=True, reasons=(), order={})):
+            with self.assertRaisesRegex(RuntimeError, "audit storage failed"):
+                await experimental_paper_tick(
+                    connection_factory=_Connection, scanner=one_symbol,
+                    snapshot_reader=broker, context_retriever=context,
+                    submitter=sender, decision_recorder=recorder, now=NOW)
+        self.assertEqual(sent, [])
+
 
 if __name__ == "__main__":
     unittest.main()
