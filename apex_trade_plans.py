@@ -71,7 +71,7 @@ def _evaluate_confirmed(signal, fresh, snapshot, *, now, engine_enabled, no_tran
         reasons.append("broker_account_unavailable")
     elif snapshot["account"].get("status") != "ACTIVE" or snapshot["account"].get("trading_blocked") is not False:
         reasons.append("paper_account_blocked")
-    elif snapshot.get("clock", {}).get("is_open") is not True:
+    elif not isinstance(snapshot.get("clock"), dict) or snapshot["clock"].get("is_open") is not True:
         reasons.append("paper_market_closed")
     else:
         account = snapshot["account"]
