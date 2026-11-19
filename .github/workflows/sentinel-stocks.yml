@@ -1,0 +1,45 @@
+name: Sentinel stock discovery
+
+on:
+  schedule:
+    - cron: "43 */4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sentinel-stock-discovery
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Trigger authenticated stock research scan
+        env:
+          SENTINEL_API_URL: ${{ secrets.SENTINEL_API_URL }}
+          SENTINEL_EDGE_TOKEN: ${{ secrets.SENTINEL_EDGE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SENTINEL_API_URL" ] || [ -z "$SENTINEL_EDGE_TOKEN" ]; then
+            echo "::error::Missing existing Sentinel repository secrets"
+            exit 1
+          fi
+          case "$SENTINEL_API_URL" in https://*) ;; *) exit 1 ;; esac
+          curl --fail-with-body --silent --show-error --retry 2 --max-time 360 \
+            -X POST -H "X-EDGE-TOKEN: $SENTINEL_EDGE_TOKEN" \
+            -H "Accept: application/json" \
+            "$SENTINEL_API_URL/api/sentinel/stocks/run" \
+            --output /tmp/stock-scan.json
+          python3 - <<'PY'
+          import json
+          with open("/tmp/stock-scan.json") as f:
+              result = json.load(f)
+          assert isinstance(result.get("run_id"), int), "Stock scan was not stored"
+          assert result.get("trading_enabled") is False
+          print("Stored stock research run:", result["run_id"])
+          print("Analyzed:", result.get("analyzed_count"))
+          print("Candidates:", result.get("candidate_count"))
+          PY
