@@ -121,6 +121,19 @@ class MobileSmokeTests(unittest.TestCase):
         self.assertIn("not win odds",self.js)
         self.assertIn("No single scan examines the whole market",self.js)
 
+    def test_explainable_apex_decisions_and_history_are_wired(self):
+        ids=set(self.parser.ids)
+        for name in ("apexDecisionCards","apexDecisionStatus",
+                     "apexDecisionSummary","apexDecisionHistory",
+                     "apexDecisionHistoryStatus"):
+            self.assertIn(name, ids)
+        self.assertIn("stock.decision_engine", self.js)
+        self.assertIn("/api/apex/decision-history", self.js)
+        self.assertIn("PAPER_TEST_CANDIDATE", self.js)
+        self.assertIn("not win odds", self.js)
+        self.assertIn("Decision memory", self.html)
+        self.assertIn("All labels are research only", self.html)
+
     def test_no_token_persistence_in_browser_storage(self):
         self.assertNotIn("localStorage", self.js)
         self.assertNotIn("sessionStorage", self.js)
