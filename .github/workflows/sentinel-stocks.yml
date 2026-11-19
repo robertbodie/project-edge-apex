@@ -2,7 +2,7 @@ name: Sentinel stock discovery
 
 on:
   schedule:
-    - cron: "43 */4 * * *"
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions:
