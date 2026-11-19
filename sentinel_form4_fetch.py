@@ -4,6 +4,7 @@ import os
 import re
 from urllib.parse import urlparse
 import httpx
+import xml.etree.ElementTree as ET
 from sentinel_form4 import parse_form4_xml
 
 log = logging.getLogger("edge-apex.form4-fetch")
@@ -41,7 +42,10 @@ async def retrieve_form4(filing, *, client):
     response.raise_for_status()
     if len(response.content) > 1_000_000:
         raise ValueError("Oversized SEC XML")
-    parsed = parse_form4_xml(response.content, source_url=folder + xml_name)
+    try:
+        parsed = parse_form4_xml(response.content, source_url=folder + xml_name)
+    except (ValueError, ET.ParseError) as exc:
+        raise ValueError("SEC XML was not a valid ownership document") from exc
     return parsed["transactions"]
 
 async def enrich_insider_transactions(payload, *, max_candidates=5, max_filings=MAX_FILINGS, client_factory=httpx.AsyncClient):
