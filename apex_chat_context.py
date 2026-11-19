@@ -45,7 +45,7 @@ SYMBOL_PATTERN = re.compile(r"^[A-Z]{1,5}(?:[.-][A-Z])?$")
 
 
 def is_market_question(message, history=()):
-    if MARKET_INTENT.search(message):
+    if MARKET_INTENT.search(message) or requested_stock(message):
         return True
     if FOLLOWUP.search(message):
         for turn in list(history)[-6:]:
