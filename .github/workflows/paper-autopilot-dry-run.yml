@@ -8,29 +8,82 @@ permissions:
 jobs:
   dry-run:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     env:
+      SENTINEL_API_URL: ${{ secrets.SENTINEL_API_URL }}
+      SENTINEL_EDGE_TOKEN: ${{ secrets.SENTINEL_EDGE_TOKEN }}
       EDGE_AUTOPILOT_URL: ${{ secrets.EDGE_AUTOPILOT_URL }}
       EDGE_APPROVAL_TOKEN: ${{ secrets.EDGE_APPROVAL_TOKEN }}
     steps:
-      - name: Check configured secrets
+      - name: Preflight a safe EDGE paper backend, then run dry-run only
         shell: bash
         run: |
-          if [[ -z "$EDGE_AUTOPILOT_URL" || -z "$EDGE_APPROVAL_TOKEN" ]]; then
-            echo "Configure EDGE_AUTOPILOT_URL and EDGE_APPROVAL_TOKEN repository secrets."
+          set -euo pipefail
+          # Prefer the known Sentinel origin/token pair, rather than an older
+          # autopilot URL which may point to the wrong backend (HTTP 404).
+          if [[ -n "$SENTINEL_API_URL" && -n "$SENTINEL_EDGE_TOKEN" ]]; then
+            export APEX_BASE="$SENTINEL_API_URL"
+            export APEX_TOKEN="$SENTINEL_EDGE_TOKEN"
+            echo "Checking configured Sentinel backend origin (host not disclosed)"
+          elif [[ -n "$EDGE_AUTOPILOT_URL" && -n "$EDGE_APPROVAL_TOKEN" ]]; then
+            export APEX_BASE="$EDGE_AUTOPILOT_URL"
+            export APEX_TOKEN="$EDGE_APPROVAL_TOKEN"
+            echo "Checking legacy autopilot backend origin (host not disclosed)"
+          else
+            echo "::error::Missing complete backend URL/token pair"
             exit 1
           fi
-      - name: Trigger authenticated dry-run (never execution)
-        shell: bash
-        run: |
-          case "$EDGE_AUTOPILOT_URL" in
-            https://*) ;;
-            *) echo "HTTPS URL required"; exit 1 ;;
-          esac
-          curl --fail --silent --show-error --max-time 120 \
-            --request POST \
-            --header "X-EDGE-TOKEN: $EDGE_APPROVAL_TOKEN" \
+          python3 - <<'PY'
+          import os, sys, urllib.parse
+          u=urllib.parse.urlsplit(os.environ["APEX_BASE"])
+          ok=(u.scheme=="https" and bool(u.hostname) and u.path in ("","/")
+              and not u.query and not u.fragment and not u.username and not u.password)
+          if not ok:
+              sys.exit("::error::Backend URL must be an HTTPS origin without /api or query")
+          print("Configured backend HTTPS origin format is valid")
+          PY
+          code=$(curl --silent --show-error --max-time 25 \
+            --header "Accept: application/json" \
+            --output /tmp/edge-health.json --write-out '%{http_code}' \
+            "${APEX_BASE%/}/api/health")
+          if [[ "$code" != "200" ]]; then
+            echo "::error::EDGE health preflight HTTP $code; verify origin and Render deployment"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          with open("/tmp/edge-health.json", encoding="utf-8") as f:
+              result=json.load(f)
+          if (result.get("ok") is not True or
+              result.get("trading_enabled") is not False or
+              result.get("mode") != "paper"):
+              raise SystemExit("::error::Target is not the expected paper-only EDGE backend")
+          print("Verified paper-only backend preflight; revision:",
+                result.get("deployed_revision") or "not exposed")
+          PY
+          code=$(curl --silent --show-error --max-time 120 \
+            --request POST --header "X-EDGE-TOKEN: $APEX_TOKEN" \
             --header "Content-Type: application/json" \
-            --data '{}' \
-            "$EDGE_AUTOPILOT_URL/api/paper-autopilot/run" \
-            | python -c 'import json,sys; r=json.load(sys.stdin); assert r["run_mode"]=="DRY_RUN" and r["paper_orders_submitted"]==0 and r["execution_enabled"] is False; print("Dry-run completed; no broker orders submitted")'
+            --header "Accept: application/json" --data '{}' \
+            --output /tmp/edge-dry-run.json --write-out '%{http_code}' \
+            "${APEX_BASE%/}/api/paper-autopilot/run")
+          if [[ "$code" != "200" ]]; then
+            case "$code" in
+              404) echo "::error::Dry-run route missing; verify Render deployment/origin" ;;
+              401|403) echo "::error::Backend token authentication failed" ;;
+              503) echo "::error::Backend paper scan provider unavailable" ;;
+              *) echo "::error::Paper dry-run HTTP $code" ;;
+            esac
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          with open("/tmp/edge-dry-run.json", encoding="utf-8") as f:
+              r=json.load(f)
+          if (r.get("run_mode")!="DRY_RUN" or
+              type(r.get("paper_orders_submitted")) is not int or
+              r["paper_orders_submitted"]!=0 or
+              r.get("execution_enabled") is not False):
+              raise SystemExit("::error::Unexpected paper dry-run response")
+          print("Paper dry-run verified; zero orders submitted")
+          PY
