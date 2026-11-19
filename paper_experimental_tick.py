@@ -4,6 +4,7 @@ This is a sandbox experiment, not a validated profitable strategy. Live
 trading endpoints are never used. Defaults OFF; requires three server flags.
 """
 import os
+import asyncio
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -12,6 +13,7 @@ from paper_autopilot_controller import propose_paper_order
 from paper_submission_service import submit_claimed_paper_order
 from paper_watchlist_scan import scan_watchlist
 from paper_fresh_entry import fresh_entry
+from paper_context_policy import retrieve_context
 
 
 def enabled():
@@ -23,7 +25,7 @@ def enabled():
 
 async def experimental_paper_tick(*, connection_factory, scanner=None,
                                   snapshot_reader=None, submitter=None,
-                                  now=None):
+                                  now=None, context_retriever=None):
     """Submit small paper-only breakout brackets during regular US session.
 
     Uses the broker's last_equity and current equity as a conservative
@@ -53,19 +55,48 @@ async def experimental_paper_tick(*, connection_factory, scanner=None,
             return {"status":"EQUITY_DRAWDOWN_GUARD","orders":[]}
     except (ValueError,TypeError,KeyError):
         return {"status":"EQUITY_UNAVAILABLE","orders":[]}
-    if snapshot.get("clock",{}).get("is_open") is not True:
+    if not isinstance(snapshot.get("clock"),dict) or snapshot["clock"].get("is_open") is not True:
         return {"status":"MARKET_CLOSED","orders":[]}
     scan=await (scanner or scan_watchlist)()
     candidates=scan.get("candidates",[])
     if not isinstance(candidates,list):
         return {"status":"SCAN_UNAVAILABLE","orders":[]}
     results=[]
-    for signal in candidates:
-        if signal.get("confirmed") is not True:
+    # Rank technical breakout candidates using bounded, source-attributed public
+    # evidence before requesting fresh execution prices. This is a paper-only
+    # experimental filter, not a profitable-strategy claim.
+    confirmed=[c for c in candidates if isinstance(c,dict) and c.get("confirmed") is True]
+    context_reader=context_retriever or retrieve_context
+    async def contextualize(signal):
+        try:
+            result=await context_reader(signal["symbol"],now=now)
+            if not isinstance(result,dict) or result.get("symbol")!=signal["symbol"] or type(result.get("eligible")) is not bool:
+                raise ValueError("Invalid context result")
+            return signal,result
+        except Exception:
+            return signal,{"symbol":signal.get("symbol"),"eligible":False,
+                           "ranking_points":0,
+                           "block_reasons":["public_context_unavailable"],
+                           "source_status":{}}
+    # The position cap is three; bound expensive SEC/news requests and
+    # report all candidates skipped due to this collection limit.
+    selected=confirmed[:3]
+    other=confirmed[3:]
+    assessed=await asyncio.gather(*(contextualize(x) for x in selected))
+    assessed.sort(key=lambda pair:(-pair[1].get("ranking_points",0),pair[0].get("symbol","")))
+    for signal in other:
+        results.append({"symbol":signal.get("symbol"),"status":"NOT_EVALUATED_CONTEXT_CAP",
+                        "reasons":["max_three_context_candidates_per_tick"]})
+    for signal,context in assessed:
+        symbol=signal.get("symbol")
+        if context.get("eligible") is not True:
+            results.append({"symbol":signal.get("symbol"),"status":"BLOCKED_CONTEXT",
+                            "reasons":context.get("block_reasons",[]),
+                            "context":context})
             continue
         signal=fresh_entry(signal,now=now)
         if signal is None:
-            results.append({"status":"BLOCKED_STALE_OR_UNAVAILABLE_QUOTE"})
+            results.append({"symbol":symbol,"status":"BLOCKED_STALE_OR_UNAVAILABLE_QUOTE","context":context})
             continue
         fresh=reader()
         fresh_account=fresh.get("account")
@@ -86,13 +117,13 @@ async def experimental_paper_tick(*, connection_factory, scanner=None,
             daily_realized_pnl=min(0.0,current-prior),
             session_key=str(signal["signal_bar"])+":experimental-paper-v1")
         if not proposal.approved:
-            results.append({"symbol":signal.get("symbol"),"status":"BLOCKED","reasons":proposal.reasons})
+            results.append({"symbol":signal.get("symbol"),"status":"BLOCKED","reasons":proposal.reasons,"context":context})
             continue
         with connection_factory() as connection:
             outcome=(submitter or submit_claimed_paper_order)(
                 connection=connection,proposal=proposal,execution_enabled=True)
         results.append({"symbol":signal["symbol"],"status":outcome.status,
-                        "broker_order_id":outcome.broker_order_id})
+                        "broker_order_id":outcome.broker_order_id,"context":context})
     return {"status":"EXPERIMENTAL_PAPER","orders":results,
             "scanned_count":len(candidates),
             "confirmed_count":sum(isinstance(x,dict) and x.get("confirmed") is True for x in candidates),

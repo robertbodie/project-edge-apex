@@ -8,6 +8,7 @@ from sentinel_filings import filings as lookup_filings
 from sentinel_ai_briefs import enrich_with_ai
 from sentinel_insiders import summarize_insider_filings
 from sentinel_form4_fetch import enrich_insider_transactions
+from sentinel_evidence_enrichment import enrich_stock_news, enrich_fundamentals
 
 router = APIRouter(prefix="/api/sentinel", tags=["sentinel"])
 log = logging.getLogger("edge-apex.sentinel-stocks")
@@ -104,7 +105,11 @@ async def enrich_candidates(payload, *, lookup=lookup_filings, max_lookups=5):
 async def run_stock_scan():
     try:
         result = await discover_liquidity(limit=12, offset=0, include_no_setup=False)
-        payload = await enrich_with_ai(await enrich_insider_transactions(await enrich_candidates(summarize(result))))
+        payload = await enrich_candidates(summarize(result))
+        payload = await enrich_insider_transactions(payload)
+        payload = await enrich_fundamentals(payload)
+        payload = await enrich_stock_news(payload)
+        payload = await enrich_with_ai(payload)
         with connection() as conn:
             with conn.cursor() as cur:
                 cur.execute("""INSERT INTO public.sentinel_stock_scans (payload)
@@ -176,7 +181,15 @@ def scan_diagnostics(payload):
             "groq_bad_request", "groq_model_or_endpoint_not_found",
             "groq_provider_unavailable"):
             ai_failures[reason] = ai_failures.get(reason, 0) + 1
-    return {"candidates":len(candidates),"sec_candidates_checked":sec_checked,
+    fundamentals_checked = sum(isinstance(c, dict) and isinstance(c.get("fundamental_evidence"), dict)
+        and c["fundamental_evidence"].get("status") in ("reported", "reported_with_warnings") for c in candidates)
+    news_checked = sum(isinstance(c, dict) and isinstance(c.get("news_evidence"), dict)
+        and c["news_evidence"].get("status") in ("headlines_found", "no_recent_headlines") for c in candidates)
+    news_headlines = sum(len(c.get("news_evidence", {}).get("headlines", []))
+        for c in candidates if isinstance(c, dict) and isinstance(c.get("news_evidence"), dict))
+    return {"fundamentals_checked":fundamentals_checked, "news_checked":news_checked,
+            "news_headlines":news_headlines,
+            "candidates":len(candidates),"sec_candidates_checked":sec_checked,
             "ai_briefs_generated":ai_generated,"ai_fallback_reasons":ai_failures,"ai_http_statuses":ai_http_statuses,"form4_documents_checked":documents,
             "form4_documents_unavailable":failed,"verified_insider_transactions":verified,
             "research_only":True,"trading_enabled":False}
