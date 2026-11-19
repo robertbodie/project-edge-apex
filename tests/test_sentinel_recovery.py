@@ -84,7 +84,7 @@ class RecoveryTests(unittest.TestCase):
         with patch("sentinel_recovery.connection",return_value=FakeConnection()), \
              patch("sentinel_recovery.last_saved_timestamps",
                    return_value={"stock":None,"crypto":None}), \
-             patch("sentinel_recovery.reserve_recovery",return_value=False):
+             patch("sentinel_recovery.reserve_recovery",return_value=None):
             result=asyncio.run(request_stale_recovery(fake))
         self.assertEqual(result["queued"],[])
         self.assertEqual(result["sources"]["stock"],"cooldown_or_in_progress")
