@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from market_data import router as market_data_router
 from paper_watchlist_scan import router as paper_watchlist_scan_router
+from paper_autopilot_api import router as paper_autopilot_api_router
 from crypto_market import router as crypto_market_router
 from crypto_technical import router as crypto_technical_router
 from crypto_research import router as crypto_research_router
@@ -72,6 +73,7 @@ def token_check(x_edge_token: Optional[str] = Header(None)):
 
 app.include_router(sentinel_history_router, dependencies=[Depends(token_check)])
 app.include_router(paper_watchlist_scan_router, dependencies=[Depends(token_check)])
+app.include_router(paper_autopilot_api_router, dependencies=[Depends(token_check)])
 app.include_router(sentinel_filings_router, dependencies=[Depends(token_check)])
 app.include_router(sentinel_stocks_router, dependencies=[Depends(token_check)])
 app.include_router(crypto_market_router, dependencies=[Depends(token_check)])
