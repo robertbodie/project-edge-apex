@@ -9,6 +9,9 @@ from sentinel_ai_briefs import enrich_with_ai
 from sentinel_insiders import summarize_insider_filings
 from sentinel_form4_fetch import enrich_insider_transactions
 from sentinel_evidence_enrichment import enrich_stock_news, enrich_fundamentals
+from sentinel_stock_rotation import (
+    create_rotation_table, reserve_scan_cycle, coverage_report,
+)
 
 router = APIRouter(prefix="/api/sentinel", tags=["sentinel"])
 log = logging.getLogger("edge-apex.sentinel-stocks")
@@ -24,6 +27,7 @@ def initialize():
             )""")
             cur.execute("""CREATE INDEX IF NOT EXISTS sentinel_stock_scans_recent
                 ON public.sentinel_stock_scans (recorded_at DESC, id DESC)""")
+            create_rotation_table(cur)
 
 
 def summarize(payload):
@@ -49,6 +53,23 @@ def summarize(payload):
         "provider": payload.get("provider", "alpaca"),
         "feed": payload.get("historical_feed", "iex"),
         "limitations": payload.get("limitations", []),
+        # Scan evidence: directory pages touched are not symbols technically
+        # analyzed. The raw symbol list records only valid historical bars.
+        "coverage": {
+            "rotation_cycle": payload.get("rotation_cycle"),
+            "rotation_start_offset": payload.get("rotation_start_offset"),
+            "sampled_page_offsets": payload.get("sampled_page_offsets", []),
+            "directory_pages_total": payload.get("directory_pages_total"),
+            "eligible_universe_count": payload.get("total_eligible"),
+            "directory_records_examined": payload.get("directory_records_examined"),
+            "snapshot_symbols_requested": payload.get("snapshot_symbols_requested"),
+            "snapshot_symbols_passing_prefilter": payload.get("snapshot_symbols_passing_prefilter"),
+            "history_requests_attempted": payload.get("history_requests_attempted"),
+            "analyzed_count": payload.get("analyzed_count"),
+            "analyzed_symbols": payload.get("analyzed_symbols", []),
+            "provider_failures": payload.get("failure_count"),
+            "history_request_budget": payload.get("history_request_budget"),
+        },
         "research_only": True, "trading_enabled": False,
     }
 
@@ -104,7 +125,12 @@ async def enrich_candidates(payload, *, lookup=lookup_filings, max_lookups=5):
 @router.post("/stocks/run")
 async def run_stock_scan():
     try:
-        result = await discover_liquidity(limit=12, offset=0, include_no_setup=False)
+        # An atomic reservation advances even after an upstream failure.
+        # Each new attempt therefore samples a different alphabetic page.
+        cycle = reserve_scan_cycle(connection)
+        result = await discover_liquidity(
+            limit=12, offset=0, include_no_setup=False, cycle_index=cycle
+        )
         payload = await enrich_candidates(summarize(result))
         payload = await enrich_insider_transactions(payload)
         payload = await enrich_fundamentals(payload)
@@ -118,10 +144,31 @@ async def run_stock_scan():
                 run_id = cur.fetchone()["id"]
         return {"run_id": run_id, "analyzed_count": payload["analyzed_count"],
                 "candidate_count": payload["candidate_count"],
+                "rotation_cycle": cycle,
+                "rotation_start_offset": payload["coverage"]["rotation_start_offset"],
+                "directory_pages_total": payload["coverage"]["directory_pages_total"],
+                "history_requests_attempted": payload["coverage"]["history_requests_attempted"],
                 "trading_enabled": False}
     except Exception:
         log.exception("Background stock discovery failed")
         raise HTTPException(503, "Stock discovery scan unavailable")
+
+
+@router.get("/stocks/coverage")
+def stock_coverage_24h():
+    """Read actual stored 24h coverage without launching a market scan."""
+    try:
+        with connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""SELECT recorded_at,payload
+                    FROM public.sentinel_stock_scans
+                    WHERE recorded_at >= NOW() - INTERVAL '24 hours'
+                    ORDER BY recorded_at DESC,id DESC LIMIT 120""")
+                rows = cur.fetchall()
+        return coverage_report(rows)
+    except Exception as exc:
+        log.warning("Stock discovery coverage unavailable: %s", type(exc).__name__)
+        raise HTTPException(503, "Stock scan coverage unavailable") from exc
 
 
 @router.get("/stocks/latest")
