@@ -728,7 +728,86 @@ async function loadPaperPerformance(force=false){
 }
 $('brokerActivityRefresh').addEventListener('click',()=>{void loadBrokerActivity();void loadPaperOutcomes();void loadPaperPerformance(true)});
 const brokerMoney=v=>{const n=Number(v);return Number.isFinite(n)?n.toLocaleString(undefined,{style:'currency',currency:'USD',maximumFractionDigits:2}):'—'};
-async function loadBroker(){if(!token){$('brokerStatus').textContent='Connect your EDGE token first.';return}const btn=$('brokerRefresh');btn.disabled=true;$('brokerStatus').textContent='Loading authoritative Alpaca paper account…';try{const d=await api('/api/paper-autopilot/status');const a={equity:d.equity,buying_power:d.buying_power,status:d.account_status};const pos=Array.isArray(d.paper_positions)?d.paper_positions:[];const orders=Array.isArray(d.paper_open_orders)?d.paper_open_orders:[];$('brokerEquity').textContent=brokerMoney(a.equity);$('brokerBuyingPower').textContent=brokerMoney(a.buying_power);$('brokerPositionCount').textContent=pos.length;$('brokerStatus').textContent='Alpaca paper · '+esc(a.status||'status unknown')+' · Market '+(d.market_open?'open':'closed')+' · '+new Date().toLocaleString();$('brokerPositions').innerHTML=pos.length?pos.map(p=>'<div class="row"><div><strong>'+esc(p.symbol||'Unknown')+'</strong><small>'+esc(p.qty??'—')+' shares · Value '+brokerMoney(p.market_value)+'</small></div><strong>'+brokerMoney(p.unrealized_pl)+'</strong></div>').join(''):'<p class="muted">No open broker positions.</p>';$('brokerOrders').innerHTML=orders.length?orders.map(o=>'<div class="row"><div><strong>'+esc(o.symbol||'Unknown')+'</strong><small>'+esc(o.side||'')+' · '+esc(o.qty||'')+' shares</small></div><span class="tag">'+esc(o.status||'unknown')+'</span></div>').join(''):'No open broker orders.';try{const ready=await api('/api/paper-autopilot/readiness');$('brokerReadiness').innerHTML='<p class="muted">'+(ready.ready_for_unattended_paper_execution?'Readiness checks passed':'Not verified for unattended execution')+'</p>'+(ready.blocking_items||[]).map(x=>'<p class="risk">• '+esc(x.replaceAll('_',' '))+'</p>').join('')}catch(e){$('brokerReadiness').textContent='Readiness unavailable: '+e.message}}catch(e){$('brokerStatus').textContent='Broker unavailable: '+e.message}finally{btn.disabled=false}}
+// Broker evidence is a sampled session chart. It is not account-history API
+// data, a 24h return, or realized strategy P&L.
+const brokerEquityHistory=[];
+function updateBrokerSessionChart(raw){
+  const value=raw==null?NaN:Number(raw);
+  if(!Number.isFinite(value)||value<=0)return;
+  const now=Date.now();
+  const prior=brokerEquityHistory[brokerEquityHistory.length-1];
+  if(prior&&now-prior.t<15000)prior.value=value;
+  else brokerEquityHistory.push({t:now,value});
+  while(brokerEquityHistory.length>32)brokerEquityHistory.shift();
+  const svg=$('brokerSessionChart');
+  while(svg.firstChild)svg.removeChild(svg.firstChild);
+  const ns='http://www.w3.org/2000/svg';
+  const add=(name,attrs)=>{const el=document.createElementNS(ns,name);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));svg.appendChild(el);return el};
+  add('line',{x1:8,x2:332,y1:89,y2:89,stroke:'#28425c','stroke-width':1});
+  const data=brokerEquityHistory;
+  if(data.length<2){
+    const label=add('text',{x:12,y:54,fill:'#8ea9c3','font-size':11});
+    label.textContent='Session chart starts with another verified sample';
+    $('brokerEquityChange').textContent='First verified equity snapshot captured. A second observation will show the session change.';
+    return;
+  }
+  const min=Math.min(...data.map(x=>x.value)),max=Math.max(...data.map(x=>x.value));
+  const span=Math.max(max-min,Math.abs(max)*0.0005,0.01);
+  const center=(min+max)/2,lower=center-span/2,upper=center+span/2;
+  const first=data[0].t,last=data[data.length-1].t,elapsed=Math.max(1,last-first);
+  const points=data.map(p=>{
+    const x=8+324*(p.t-first)/elapsed;
+    const y=83-64*(p.value-lower)/(upper-lower);
+    return x.toFixed(2)+','+Math.max(8,Math.min(95,y)).toFixed(2)
+  }).join(' ');
+  add('polyline',{points,fill:'none',stroke:'#6ca9f5','stroke-width':3,'stroke-linecap':'round','stroke-linejoin':'round'});
+  const delta=data[data.length-1].value-data[0].value;
+  $('brokerEquityChange').textContent=(delta>=0?'+':'−')+brokerMoney(Math.abs(delta))+' equity change across '+data.length+' observed session samples. Not realized P&L.';
+}
+// The backend intentionally treats all six requirements as unverified
+// unless a trusted verifier explicitly marks them true. No manual green tick.
+const brokerReadinessGuide=[
+  ['paper_broker_access','Verified paper broker','Confirm the authenticated Alpaca PAPER account is active and available. A visible equity balance alone does not certify unattended order handling.','Review the live Broker account above; validate broker read access and execution permissions independently.'],
+  ['verified_cash_flows','Reconciled cash flows','Deposits, withdrawals and transfers can change equity without reflecting trading P&L.','Implement broker cash-flow reconciliation so deposits cannot be misread as strategy gains or losses.'],
+  ['verified_daily_realized_pnl','Daily realized P&L verified','Completed fills, fees, partial exits and adjustments must be reconciled before daily loss limits can be trusted.','Match the broker order/fill journal to dated realized P&L and verify the loss guard.'],
+  ['independent_strategy_approval','Independent strategy validation','A research score, AI opinion or positive backtest is not an independently approved strategy.','Require out-of-sample and forward paper evidence plus explicit operator approval before any execution expansion.'],
+  ['secure_scheduler','Secure scheduler verified','Scheduled jobs must reach the correct authenticated backend consistently and handle errors safely.','Inspect GitHub Actions and Render deployment; a dry-run 404 must be resolved before this check can pass.'],
+  ['verified_end_to_end_paper_order','End-to-end paper order verified','A safe preview does not prove order submission, fills, protective bracket orders and reconciliation work together.','Validate a fully broker-matched PAPER order lifecycle under independent authorization.']
+];
+function renderBrokerReadiness(readiness){
+  const checks=readiness&&typeof readiness.checks==='object'?readiness.checks:{};
+  const verified=brokerReadinessGuide.filter(item=>checks[item[0]]===true).length;
+  $('brokerReadinessBadge').textContent=verified+'/6';
+  const host=$('brokerReadiness');host.replaceChildren();
+  const progress=document.createElement('p');progress.className='broker-safety-meter';
+  const strong=document.createElement('strong');strong.textContent=verified+' of 6 verified';
+  progress.append(strong,document.createTextNode(' · '+(verified===6&&readiness.ready_for_unattended_paper_execution===true?'All readiness evidence supplied':'Unverified items still block unattended paper execution')));
+  host.append(progress);
+  for(const [key,title,why,action] of brokerReadinessGuide){
+    const done=checks[key]===true;
+    const detail=document.createElement('details');detail.className='broker-check';
+    const summary=document.createElement('summary');
+    const icon=document.createElement('span');icon.setAttribute('aria-hidden','true');icon.textContent=done?'✓':'○';
+    const label=document.createElement('strong');label.textContent=title;
+    const state=document.createElement('span');state.className='check-state'+(done?' verified':'');state.textContent=done?'Verified':'Not verified';
+    summary.append(icon,label,state);
+    const description=document.createElement('p');description.textContent=why;
+    const next=document.createElement('p');next.textContent='Next: '+action;
+    detail.append(summary,description,next);host.append(detail);
+  }
+  const note=document.createElement('p');note.className='broker-safe-warning';
+  note.textContent='These are independent operational prerequisites, not six settings to switch on. Viewing or refreshing never authorizes orders.';
+  host.append(note);
+}
+async function loadBrokerReadiness(){
+  if(!token){$('brokerReadiness').textContent='Connect to inspect paper readiness.';$('brokerReadinessBadge').textContent='—';return}
+  const button=$('brokerReadinessRecheck');button.disabled=true;
+  try{const report=await api('/api/paper-autopilot/readiness');renderBrokerReadiness(report)}
+  catch(e){$('brokerReadinessBadge').textContent='Unavailable';$('brokerReadiness').textContent='Readiness evidence unavailable: '+e.message}
+  finally{button.disabled=false}
+}
+$('brokerReadinessRecheck').addEventListener('click',()=>void loadBrokerReadiness());
+async function loadBroker(){if(!token){$('brokerStatus').textContent='Connect your EDGE token first.';return}const btn=$('brokerRefresh');btn.disabled=true;$('brokerStatus').textContent='Loading authoritative Alpaca paper account…';try{const d=await api('/api/paper-autopilot/status');const a={equity:d.equity,buying_power:d.buying_power,status:d.account_status};const pos=Array.isArray(d.paper_positions)?d.paper_positions:[];const orders=Array.isArray(d.paper_open_orders)?d.paper_open_orders:[];$('brokerEquity').textContent=brokerMoney(a.equity);updateBrokerSessionChart(d.equity);$('brokerBuyingPower').textContent=brokerMoney(a.buying_power);$('brokerPositionCount').textContent=pos.length;$('brokerStatus').textContent='Alpaca paper · '+esc(a.status||'status unknown')+' · Market '+(d.market_open?'open':'closed')+' · '+new Date().toLocaleString();$('brokerPositions').innerHTML=pos.length?pos.map(p=>'<div class="row"><div><strong>'+esc(p.symbol||'Unknown')+'</strong><small>'+esc(p.qty??'—')+' shares · Value '+brokerMoney(p.market_value)+'</small></div><strong>'+brokerMoney(p.unrealized_pl)+'</strong></div>').join(''):'<p class="muted">No open broker positions.</p>';$('brokerOrders').innerHTML=orders.length?orders.map(o=>'<div class="row"><div><strong>'+esc(o.symbol||'Unknown')+'</strong><small>'+esc(o.side||'')+' · '+esc(o.qty||'')+' shares</small></div><span class="tag">'+esc(o.status||'unknown')+'</span></div>').join(''):'No open broker orders.';void loadBrokerReadiness();}catch(e){$('brokerStatus').textContent='Broker unavailable: '+e.message}finally{btn.disabled=false}}
 $('brokerRefresh').addEventListener('click',()=>void loadBroker());$('brokerScan').addEventListener('click',async()=>{if(!token)return;$('brokerScanResults').textContent='Scanning actual market data…';try{const d=await api('/api/paper-autopilot/scan');$('brokerScanResults').textContent='Confirmed candidates: '+(d.confirmed_count??'—')+' · '+(d.candidates||[]).map(x=>x.symbol+': '+x.status).join(' · ')}catch(e){$('brokerScanResults').textContent='Scan unavailable: '+e.message}});$('brokerDryRun').addEventListener('click',async()=>{if(!token)return;$('brokerScanResults').textContent='Running read-only autopilot preview…';try{const r=await fetch('/api/paper-autopilot/run',{method:'POST',headers:{'X-EDGE-TOKEN':token,'Content-Type':'application/json'},body:'{}'});if(!r.ok)throw Error('API '+r.status);const d=await r.json();$('brokerScanResults').textContent='Preview: '+(d.report?.scan?.confirmed_count??'—')+' confirmed candidates · '+d.paper_orders_submitted+' broker orders submitted · '+(d.report?.blocked_reasons||[]).join(', ')}catch(e){$('brokerScanResults').textContent='Preview unavailable: '+e.message}});
 if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('/sw.js').catch(()=>{});})();
 </script></body></html>
