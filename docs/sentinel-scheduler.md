@@ -27,3 +27,32 @@ The scheduler never places trades or sends alerts. A failed scan reports a workf
 3. Review `ai_briefs_generated`, `ai_fallback_reasons`, and `ai_http_statuses` on a newly stored stock scan before declaring Groq healthy.
 4. Monitor Render load, Coinbase/Alpaca rate limits, SEC request limits, and Groq usage. If repeated 15-minute stock runs are wasteful, lower stock cadence separately.
 5. Treat a missing or late scheduled run as a scheduling/availability issue to investigate, not proof that the frontend refresh is broken.
+
+## Apex AI chat and automatic source refresh
+
+Apex chat now uses the latest *saved* Sentinel stock and crypto scans for
+market or follow-up questions, including broad queries such as "Anything
+developing today for trades?" This is a read-only PostgreSQL lookup, not an
+extra full provider scan for every chat prompt. Each response carries source
+type and original scan timestamps. The UI checks for updated saved brief
+timestamps about once per minute while Apex AI is open, without requiring the
+user to press Refresh.
+
+For explicitly requested supported crypto symbols, the backend can fetch
+fresh public Coinbase hourly candles and compute relevant technical indicators.
+For explicit stock symbols, Apex can request completed Alpaca IEX **daily**
+candles and limited recent Alpaca News headlines. These are not real-time
+tradeable quotes or comprehensive news; unavailable data is disclosed.
+Requests without market data requirements can be answered by Groq as general
+questions, subject to its knowledge and provider availability. Chat has no
+broker-order tools.
+
+Actual scheduled scans remain **best-effort every 15 minutes**. Faster UI
+polling does not create newer market observations. The 15-minute schedules
+are intentionally not changed to 5 minutes: crypto research uses hourly
+completed candles, while extra scans increase Alpaca, SEC and Groq load without
+guaranteed fresher evidence. GitHub Actions can skip/delay scheduled runs,
+especially with hosting sleeping or provider failures; production monitoring
+and timestamps are authoritative. This does NOT promise uninterrupted
+24/7 real-time coverage, access to every listed symbol or always-correct
+answers. General questions remain answerable when market data sources fail.

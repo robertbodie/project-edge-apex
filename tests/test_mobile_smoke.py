@@ -93,6 +93,17 @@ class MobileSmokeTests(unittest.TestCase):
         self.assertIn("void loadPaperPerformance()", self.js)
         self.assertIn("No journal evidence loaded", self.html)
 
+    def test_apex_chat_uses_backend_research_without_redundant_scan(self):
+        script=self.js
+        self.assertIn("apexChatSourceHealth", self.parser.ids)
+        self.assertIn("result.saved_context", script)
+        self.assertIn("result.research_cards", script)
+        self.assertIn("/api/apex/chat", script)
+        first=script.index("const askApex=async q=>")
+        second=script.index("const pair=technicalPair(q);",first)
+        self.assertNotIn("/api/crypto/scan", script[first:second])
+        self.assertIn("setInterval(()=>{if(token",script)
+
     def test_no_token_persistence_in_browser_storage(self):
         self.assertNotIn("localStorage", self.js)
         self.assertNotIn("sessionStorage", self.js)
