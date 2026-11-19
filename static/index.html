@@ -200,7 +200,7 @@ function renderLiveQuotes(items){
   }).join('')+'</div><div class="quote-freshness">Movement compares successive successful quotes in this open session; not a 24-hour change or streaming feed.</div>';
 }
 async function pollCryptoQuotes(){
-  if(!token||document.hidden||!!$('research').classList.contains('hidden')||quotePollBusy)return;
+  if(!token||document.hidden||$('research').classList.contains('hidden')||quotePollBusy)return;
   quotePollBusy=true;
   try{
     const d=await api('/api/crypto/market');
