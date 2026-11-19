@@ -56,3 +56,36 @@ especially with hosting sleeping or provider failures; production monitoring
 and timestamps are authoritative. This does NOT promise uninterrupted
 24/7 real-time coverage, access to every listed symbol or always-correct
 answers. General questions remain answerable when market data sources fail.
+
+## Rolling stock discovery coverage
+
+The scheduled stock scan now atomically reserves a monotonic directory cursor
+in `public.sentinel_stock_cursor` and uses the cursor to rotate the starting
+eligible-symbol directory page. After each directory pass it also rotates
+*within* each page, avoiding repeated inspection of only the first ~30 symbols.
+It does **not** promise that all stocks get scanned in any particular period:
+each run is capped at **four directory pages, 120 snapshot symbols, 24 daily
+history fetches, and a target of 12 valid daily historical analyses**.
+Market data remains Alpaca IEX (partial market view). Failing scan attempts
+advance the reservation so a single bad page is not retried forever; no false
+completed scan is persisted. The directory can change between passes.
+
+Every stored stock run now contains an explicit `coverage` block recording
+the sampled page offsets, rotation cycle/window, directory size, snapshot
+requests, history attempts, successful historical symbols and provider failures.
+The authenticated `GET /api/sentinel/stocks/coverage` returns a **bounded
+24-hour** summary: successful scan records, distinct directory pages sampled,
+distinct symbols actually analyzed using historical bars, and last stored
+scan age. It never treats snapshot requests, candidate counts, or visited
+directory pages as proof of complete technical market coverage.
+
+Apex AI's automatic persisted brief and its chat context include these
+coverage facts and label stock scans older than **45 minutes** stale.
+The research screen also shows a collapsible coverage line; stale saved
+candidates are not shown as fresh signals. Pre-upgrade scans lack the
+per-symbol sample metadata, so their coverage remains *unknown* rather than
+fabricating 0 or 100 percent. Existing 15-minute GitHub Actions cadence and
+credential requirements are unchanged. Validate the rotating page offset
+over at least two successful production runs using GitHub Actions, the
+`stocks/coverage` endpoint, and Render health before describing production
+coverage as operational.
