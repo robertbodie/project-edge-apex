@@ -85,3 +85,28 @@ Only source availability labels, ranking points, sanitized reasons and
 broker order IDs are stored. Raw headlines, filings, model outputs and
 broker account credentials are not persisted by this ledger. Existing paper
 execution opt-in flags and risk limits remain unchanged.
+
+## Broker-matched trade outcomes (read-only)
+
+Authenticated `GET /api/paper-autopilot/outcomes` compares up to 40 most recent
+EDGE paper order claims against up to 500 recent orders fetched from the fixed
+Alpaca **paper** base URL. It never sends orders or changes positions. The
+Broker home screen refreshes this view when opened and while it is visible.
+
+Only claims marked SUBMITTED and unambiguously paired to one matching paper
+**long bracket** can contribute to completed trade totals. Parent entry must
+be fully filled with a valid weighted average price; child sell legs must have
+unique IDs, valid prices for each positive fill, and quantity matching the
+parent entry. Partial entries, partial exits, absent or duplicate orders,
+unresolved claims, malformed prices or child legs, and order-ID mismatches are
+not counted as closed. Review those directly in Alpaca.
+
+A completed bracket's **gross matched fill difference** is
+`sum(exit_shares * exit_avg_fill_price) - entry_shares * entry_avg_fill_price`.
+This is not net after fees, full account P&L, validated win rate, or a complete
+trade journal. Broker order history is bounded and other trades/cash flows may
+exist outside this snapshot. Missing orders must not be interpreted as zero
+P&L or automatically resubmitted. This feature makes no changes to the
+paper-execution authorization flags, bracket risk controls or live-trading
+permissions. The next gate requires durable fill/event history and rigorous
+performance analysis before any strategy quality claim.
