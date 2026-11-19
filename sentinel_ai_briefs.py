@@ -98,6 +98,7 @@ async def enrich_with_ai(payload, *, max_briefs=3, client_factory=httpx.AsyncCli
                 "risks": raw["risks"], "evidence": evidence, "trading_enabled": False}
         except (httpx.HTTPStatusError) as exc:
             code = exc.response.status_code
+            candidate["research_brief"]["provider_http_status"] = code
             candidate["research_brief"]["failure_reason"] = (
                 "groq_authentication_failed" if code in (401, 403)
                 else "groq_rate_limit_or_quota" if code == 429
