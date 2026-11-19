@@ -60,7 +60,9 @@ class RecoveryTests(unittest.TestCase):
 
     def test_request_queues_only_stale_sources_and_no_provider_call_inline(self):
         fake=FakeBackground()
-        latest={"stock":NOW-timedelta(hours=2),"crypto":NOW-timedelta(minutes=4)}
+        current=datetime.now(timezone.utc)
+        latest={"stock":current-timedelta(hours=2),
+                "crypto":current-timedelta(minutes=4)}
         with patch("sentinel_recovery.connection",return_value=FakeConnection()), \
              patch("sentinel_recovery.last_saved_timestamps",return_value=latest), \
              patch("sentinel_recovery.reserve_recovery",return_value=True) as reserve, \
@@ -88,7 +90,8 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(fake.queued,[])
 
     def test_background_checks_source_again_and_skips_when_refreshed(self):
-        latest={"stock":NOW,"crypto":NOW}
+        current=datetime.now(timezone.utc)
+        latest={"stock":current,"crypto":current}
         with patch("sentinel_recovery.connection",return_value=FakeConnection()), \
              patch("sentinel_recovery.last_saved_timestamps",return_value=latest), \
              patch("sentinel_recovery.record_recovery_result") as record, \
