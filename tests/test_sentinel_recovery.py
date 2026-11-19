@@ -23,7 +23,7 @@ class FakeConnection:
         self.sql=sql
         self.params=params
     def fetchone(self):
-        return {"kind":"stock"}
+        return {"kind":"stock","reserved_at":NOW}
 
 
 class FakeBackground:
@@ -52,7 +52,9 @@ class RecoveryTests(unittest.TestCase):
         self.assertTrue(reserve_recovery(cur,"stock"))
         self.assertIn("ON CONFLICT",cur.sql)
         self.assertIn("existing.retry_after <= NOW()",cur.sql)
-        self.assertIn("RETURNING kind",cur.sql)
+        self.assertIn("RETURNING reserved_at",cur.sql)
+        self.assertIn("existing.state <> 'QUEUED'",cur.sql)
+        self.assertIn("INTERVAL '30 minutes'",cur.sql)
         self.assertIn("INTERVAL '15 minutes'",cur.sql)
         self.assertEqual(cur.params,("stock",))
         with self.assertRaises(ValueError):
@@ -65,7 +67,7 @@ class RecoveryTests(unittest.TestCase):
                 "crypto":current-timedelta(minutes=4)}
         with patch("sentinel_recovery.connection",return_value=FakeConnection()), \
              patch("sentinel_recovery.last_saved_timestamps",return_value=latest), \
-             patch("sentinel_recovery.reserve_recovery",return_value=True) as reserve, \
+             patch("sentinel_recovery.reserve_recovery",return_value=NOW) as reserve, \
              patch("sentinel_recovery.run_stock_scan",new_callable=AsyncMock) as stock:
             answer=asyncio.run(request_stale_recovery(fake))
         self.assertEqual(answer["queued"],["stock"])
@@ -73,7 +75,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(answer["broker_orders_submitted"],0)
         self.assertEqual(answer["sources"]["crypto"],"fresh")
         self.assertEqual(len(fake.queued),1)
-        self.assertEqual(fake.queued[0][1],(("stock",),))
+        self.assertEqual(fake.queued[0][1],((("stock",NOW),),))
         reserve.assert_called_once()
         stock.assert_not_awaited()
 
@@ -96,8 +98,8 @@ class RecoveryTests(unittest.TestCase):
              patch("sentinel_recovery.last_saved_timestamps",return_value=latest), \
              patch("sentinel_recovery.record_recovery_result") as record, \
              patch("sentinel_recovery.run_stock_scan",new_callable=AsyncMock) as scan:
-            asyncio.run(_run_one("stock"))
-        record.assert_called_once_with("stock","SKIPPED_FRESH")
+            asyncio.run(_run_one("stock",NOW))
+        record.assert_called_once_with("stock","SKIPPED_FRESH",NOW)
         scan.assert_not_awaited()
 
     def test_background_only_accepts_persisted_safe_scan(self):
@@ -107,9 +109,9 @@ class RecoveryTests(unittest.TestCase):
              patch("sentinel_recovery.run_stock_scan",new_callable=AsyncMock,
                    return_value={"run_id":38,"trading_enabled":False}) as stock, \
              patch("sentinel_recovery.record_recovery_result") as record:
-            asyncio.run(_run_one("stock"))
+            asyncio.run(_run_one("stock",NOW))
         stock.assert_awaited_once()
-        record.assert_called_once_with("stock","SUCCEEDED")
+        record.assert_called_once_with("stock","SUCCEEDED",NOW)
 
     def test_invalid_persistence_or_reported_execution_fails_closed(self):
         for result in (None,{},{"run_id":1,"trading_enabled":True},
@@ -121,8 +123,8 @@ class RecoveryTests(unittest.TestCase):
                  patch("sentinel_recovery.run_stock_scan",new_callable=AsyncMock,
                        return_value=result), \
                  patch("sentinel_recovery.record_recovery_result") as record:
-                asyncio.run(_run_one("stock"))
-                record.assert_called_once_with("stock","FAILED")
+                asyncio.run(_run_one("stock",NOW))
+                record.assert_called_once_with("stock","FAILED",NOW)
 
     def test_coinbase_recovery_uses_existing_research_only_scan(self):
         with patch("sentinel_recovery.connection",return_value=FakeConnection()), \
@@ -131,9 +133,9 @@ class RecoveryTests(unittest.TestCase):
              patch("sentinel_recovery.crypto_scan",new_callable=AsyncMock,
                    return_value={"run_id":25,"trading_enabled":False}) as crypto, \
              patch("sentinel_recovery.record_recovery_result") as record:
-            asyncio.run(recover_research_background(("crypto",)))
+            asyncio.run(recover_research_background((("crypto",NOW),)))
         crypto.assert_awaited_once()
-        record.assert_called_once_with("crypto","SUCCEEDED")
+        record.assert_called_once_with("crypto","SUCCEEDED",NOW)
 
     def test_recovery_is_authenticated_and_broker_order_free(self):
         endpoints={route.path:route for route in app.routes
