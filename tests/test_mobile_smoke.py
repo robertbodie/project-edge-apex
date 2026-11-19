@@ -111,6 +111,15 @@ class MobileSmokeTests(unittest.TestCase):
         self.assertIn("distinct stocks with historical analysis",self.js)
         self.assertIn("stock.status==='saved_scan'?candidates:[]",self.js)
 
+    def test_broad_market_funnel_and_honest_source_labels(self):
+        for control in ("apexFunnelReceived", "apexFunnelPrefilter",
+                        "apexFunnelHistory", "apexFunnelCandidates"):
+            self.assertIn(control, self.parser.ids)
+        self.assertIn("unique_snapshots_received_24h", self.js)
+        self.assertIn("stock.funnel", self.js)
+        self.assertIn("not win odds",self.js)
+        self.assertIn("No single scan examines the whole market",self.js)
+
     def test_no_token_persistence_in_browser_storage(self):
         self.assertNotIn("localStorage", self.js)
         self.assertNotIn("sessionStorage", self.js)
