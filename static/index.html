@@ -202,6 +202,85 @@ nav.foot button:active{transform:scale(.91)}
 .apex-decision-card .flags{color:#e7bf8c}
 .apex-plan-disclaimer{font-size:10px;color:#98b1c8;line-height:1.6;margin-top:12px}
 @media(max-width:390px){.apex-plan-panel{padding:12px}.apex-plan-panel h3{font-size:16px}.apex-plan-stages small{font-size:8px}}
+
+/* Focused EDGE Apex experience: progressive detail, never fake quotes. */
+#research .apex-shell-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin:3px 3px 15px}
+#research .apex-shell-heading .eyebrow{font-size:10px;letter-spacing:1.8px;color:#72d6b8;font-weight:800}
+#research .apex-shell-heading h1{font-size:29px;letter-spacing:-1.1px;margin:4px 0 2px}
+#research .apex-shell-heading p{font-size:12px;color:#91a7c0;margin:0;line-height:1.5}
+#research .apex-shell-icon{width:40px;height:40px;border:1px solid #30526f;background:#122c42;border-radius:14px;display:grid;place-items:center;color:#7dc8f7;font-size:22px;flex-shrink:0}
+#research .apex-mode-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:#0e1b2b;border:1px solid #21374d;border-radius:16px;padding:5px;margin:0 0 15px}
+#research .apex-mode-nav button{min-width:0;background:transparent;border:0;color:#95a9c2;border-radius:12px;font-size:13px;font-weight:700;padding:10px 4px;min-height:42px}
+#research .apex-mode-nav button[aria-selected="true"]{background:#203b55;color:#f0f8ff;box-shadow:0 2px 12px #0003}
+#research .apex-mode-pane[hidden]{display:none!important}
+#research .apex-mode-pane{animation:apexPaneIn .2s ease-out}
+@keyframes apexPaneIn{from{opacity:.65;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+#research .apex-auto-brief{padding:18px;border-radius:19px;margin-bottom:12px;background:linear-gradient(155deg,#14283c,#0b1b2e)}
+#research .apex-auto-brief h2{font-size:20px;letter-spacing:-.5px}
+#research .apex-auto-brief .apex-eyebrow{font-size:10px}
+#research .apex-home-takeaway{font-size:16px;color:#e8f2fb;line-height:1.48;letter-spacing:-.15px;margin:13px 0}
+#research .apex-home-notes{font-size:11px;color:#91aac3}
+#research .apex-home-actions{display:flex;gap:9px;margin:16px 0 8px}
+#research .apex-home-actions button{flex:1;min-width:0;font-size:13px}
+#research .apex-source-disclosure{margin-top:12px;border-top:1px solid #2a465c;padding-top:10px}
+#research .apex-source-disclosure summary{font-size:12px;cursor:pointer;color:#9fbbd0;padding:7px 0;list-style:none}
+#research .apex-source-disclosure summary::-webkit-details-marker{display:none}
+#research .apex-source-disclosure p{font-size:11px;color:#9eb3c9}
+#research .apex-market-strip{display:flex;overflow-x:auto;gap:9px;padding:5px 2px 10px;scroll-snap-type:x proximity;overscroll-behavior-x:contain}
+#research .apex-market-strip button{scroll-snap-align:start;flex:0 0 auto;text-align:left;max-width:200px;min-width:130px;border:1px solid #32516b;background:#14273b;color:#e7f4ff;border-radius:15px;padding:12px}
+#research .apex-market-strip button strong{display:block;font-size:14px;margin-bottom:5px}
+#research .apex-market-strip button small{display:block;color:#91b0cb;font-size:10px;line-height:1.4}
+#research .apex-market-strip p{font-size:12px;color:#92a7bd}
+#research .apex-home-section-title{margin:18px 4px 8px;font-size:14px;letter-spacing:-.1px}
+#research .apex-market-lead{background:#101f31;border:1px solid #293e58;border-radius:17px;padding:14px;margin:0 0 13px}
+#research .apex-market-lead h3{font-size:17px;margin:3px 0 7px}
+#research .apex-market-lead p{color:#aabfd3;font-size:12px;line-height:1.5;margin:0}
+#research .apex-market-lead button{margin-top:11px}
+#research .apex-market-pane .apex-signal-summary{margin-top:12px}
+#research .apex-market-pane .apex-plan-panel{background:#0f2033}
+#research .apex-depth-vault{border:1px solid #2b4963;border-radius:15px;margin:14px 0;background:#0b1d30}
+#research .apex-depth-vault>summary{list-style:none;cursor:pointer;font-size:13px;font-weight:750;color:#b6d4e9;padding:16px}
+#research .apex-depth-vault>summary::-webkit-details-marker{display:none}
+#research .apex-depth-vault[open]{padding-bottom:13px}
+#research .apex-depth-vault>div{padding:0 12px}
+#research .apex-depth-vault .apex-research-tools{display:block!important}
+#research .apex-depth-vault .apex-plan-flow{display:grid}
+#research .apex-assistant{padding:10px 0;margin:0}
+#research .apex-chat-head{border:0;padding:8px 4px 12px}
+#research .apex-conversation{min-height:160px;max-height:min(52svh,460px);border-radius:17px;padding:10px 5px 14px}
+#research .apex-input-row{background:#0f2032;border:1px solid #365270;border-radius:16px;padding:5px;align-items:center}
+#research .apex-input-row input{border:0;background:transparent;min-height:43px}
+#research .apex-input-row button{border-radius:11px;min-height:43px}
+#research .apex-quick-questions{display:flex;gap:7px;overflow-x:auto;padding:0 2px 10px}
+#research .apex-quick-questions button{white-space:nowrap;min-height:38px;font-size:11px;border-radius:99px;flex:0 0 auto}
+#research .apex-source-disclosure #apexAutoBrief{max-width:100%;overflow-wrap:anywhere}
+#brokerAccount .broker-balance-hero{background:radial-gradient(ellipse at 100% 0%,#18395b,#101d30 70%);border:1px solid #36506b;border-radius:22px;padding:21px 17px 17px;margin:15px 0 12px;overflow:hidden}
+#brokerAccount .broker-balance-hero small{display:block;color:#9eb4cb;font-size:11px}
+#brokerAccount .broker-balance-hero strong{display:block;font-size:clamp(32px,9vw,42px);letter-spacing:-1.2px;margin:9px 0 2px;font-variant-numeric:tabular-nums}
+#brokerAccount .broker-balance-hero .broker-chart-note{color:#8fb1cb;font-size:10px;line-height:1.5;margin-top:4px}
+#brokerAccount .broker-balance-hero svg{width:100%;height:110px;display:block;margin:10px 0 1px}
+#brokerAccount .broker-glance{grid-template-columns:repeat(2,minmax(0,1fr))}
+#brokerAccount .broker-quick-nav{display:flex;gap:7px;overflow-x:auto;padding:4px 0 11px}
+#brokerAccount .broker-quick-nav button{flex:1;white-space:nowrap;min-width:0;font-size:11px;border-radius:99px;background:#162a40;color:#b6d5ef;border:1px solid #304f68;padding:8px}
+#brokerAccount .broker-subsection{margin:13px 0;border:1px solid #2b435d;border-radius:17px;background:#101d2f;overflow:hidden}
+#brokerAccount .broker-subsection>summary{list-style:none;cursor:pointer;padding:17px;display:flex;align-items:center;justify-content:space-between;gap:9px;color:#e1edfb;font-size:14px;font-weight:750}
+#brokerAccount .broker-subsection>summary:after{content:'⌄';color:#84c5ea;margin-left:auto}
+#brokerAccount .broker-subsection[open]>summary:after{content:'⌃'}
+#brokerAccount .broker-subsection>summary::-webkit-details-marker{display:none}
+#brokerAccount .broker-subsection>.broker-section-body{padding:0 15px 16px}
+#brokerAccount .broker-section-subtitle{font-size:11px;font-weight:450;color:#92abc6}
+#brokerAccount .broker-safety-meter{display:flex;align-items:center;gap:10px;font-size:11px;color:#9dcce0}
+#brokerAccount .broker-safety-meter strong{font-size:12px;color:#f0f7ff}
+#brokerAccount .broker-check{border-top:1px solid #253c56;margin-top:6px;padding:5px 0}
+#brokerAccount .broker-check>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:9px;padding:11px 0;font-size:12px;color:#dceaf6;min-height:43px}
+#brokerAccount .broker-check>summary::-webkit-details-marker{display:none}
+#brokerAccount .broker-check>summary .check-state{margin-left:auto;font-size:10px;color:#f1c184}
+#brokerAccount .broker-check>summary .check-state.verified{color:#81e1c1}
+#brokerAccount .broker-check>p{font-size:11px;color:#a6bdd3;line-height:1.55;margin:0 0 11px 26px}
+#brokerAccount .broker-safety-note{font-size:11px;color:#a9c0d4;line-height:1.55}
+#brokerAccount .broker-safe-warning{color:#f0c98f;font-size:11px;line-height:1.55}
+@media(prefers-reduced-motion:reduce){#research .apex-mode-pane{animation:none}}
+
 </style></head><body><main><div class="top"><div><div class="brand">EDGE <b>APEX</b></div><div class="sub">PERSONAL MARKET INTELLIGENCE</div></div><button class="secondary apex-settings-btn" id="apexSettings" type="button" aria-label="Open account and app settings">⚙ Settings</button></div><div class="hero"><div class="apex-eyebrow">Trade intelligence · paper-first</div><h1>Find the edge.</h1><p class="muted">Discover opportunities. Evaluate evidence. Define risk. No trade when the setup is weak.</p></div><section id="overview" class="hidden"><div class="apex-brief" aria-live="polite"><div class="apex-eyebrow">◈ Apex briefing · research mode</div><h2 id="apexHeadline">Ready when you are.</h2><p id="apexBriefText">Connect your private session to review market opportunities. Apex will explain the evidence without pretending to predict the future.</p><div class="apex-actions"><button id="apexBriefAction" class="primary">Open connection</button><button id="apexResearchAction" class="secondary">Research lab</button></div></div><div class="cards glance"><div class="card"><small>Stocks evaluated</small><strong id="analyzed">—</strong></div><div class="card"><small>Passed screen</small><strong id="candidates">—</strong></div><div class="card"><small>Data failures</small><strong id="failures">—</strong></div></div><div class="panel"><div class="sectionhead"><h2>Trade discovery</h2><button id="scan" class="primary" disabled>Run scan</button></div><p class="muted" id="scanStatus">Connect your approval token to start a live scan.</p><div class="apex-explain" id="radarInterpretation" aria-live="polite"><strong>What am I looking at?</strong><p>This is a limited stock sample, not a search of the entire market. Stocks evaluated means symbols with screening data; passed screen means stocks matching experimental technical conditions; data failures means reported retrieval or analysis problems. These are not buy recommendations.</p></div><div id="results"><div class="empty">No scan results yet.</div></div></div><div class="notice">Signals are experimental and have no established trading edge. Experimental Alpaca paper execution is opt-in and controlled on the server. Check Account for broker state.</div></section><section class="panel hidden" id="crypto"><div class="crypto-hero"><div class="crypto-eyebrow">EDGE APEX · CRYPTO INTELLIGENCE</div><h3>Understand the market, not just the numbers.</h3><p>Live public prices, technical conditions, and the evidence behind every research classification. Stocks paper autopilot is experimental; crypto remains research-only.</p></div><div class="sectionhead"><h2>Market snapshot</h2><button id="cryptoRefresh" class="primary" disabled>Refresh</button></div><p class="muted" id="cryptoStatus">Connect your EDGE token to view public Coinbase spot quotes.</p><div id="cryptoResults"><div class="empty">No crypto quotes loaded.</div></div><section class="apex-chart-panel"><h2>Historical candles</h2><div class="apex-chart-pairs"><button data-chart-pair="BTC-USD">BTC</button><button data-chart-pair="ETH-USD">ETH</button><button data-chart-pair="SOL-USD">SOL</button></div><button id="apexChartRefresh" class="secondary">Load chart</button><p id="apexChartStatus" class="muted">Completed Coinbase hourly candles.</p><div id="apexChartView"></div><p id="apexChartDetail" class="muted">Tap a candle for OHLC.</p></section><div class="sectionhead" style="margin-top:20px"><h2>Crypto research scanner</h2><button id="cryptoScan" class="primary" disabled>Analyze</button></div><p class="muted" id="cryptoScanStatus">Descriptive hourly momentum and breakout conditions; not buy signals.</p><div id="cryptoOverview" class="crypto-summary" aria-live="polite"></div><div id="cryptoScanResults"><div class="empty">No crypto research loaded.</div></div><p class="muted">Conditions met is not a success probability. No validated trading edge.</p><div class="sectionhead" style="margin-top:20px"><h2>Historical diagnostics</h2><button id="cryptoValidate" class="primary" disabled>Backtest</button></div><p class="muted" id="validationStatus">Exploratory hourly backtest with costs, not a validated strategy.</p><div id="validationResults"><div class="empty">No historical analysis loaded.</div></div><div class="sectionhead" style="margin-top:16px"><h2>Extended history (30 days)</h2><button id="cryptoExtended" class="secondary" disabled>Test BTC</button></div><p class="muted" id="extendedStatus">Single-asset historical research. Longer samples are still not out-of-sample validation.</p><div id="extendedResults"></div><p class="muted">Public Coinbase Exchange data, not your personal Coinbase portfolio. Research only.</p></section><section class="panel hidden" id="connection"><div class="sectionhead"><h2>Private connection</h2><span class="tag" id="authState">Not connected</span></div><p class="muted">Enter the EDGE approval token configured in Render. It is held in this page's memory only—not saved on your phone or included in app files. You'll need to re-enter it when the app reloads.</p><label for="token">EDGE approval token</label><input id="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Enter token"><div class="actions"><button id="connect" class="primary">Connect</button><button id="disconnect" class="secondary">Disconnect</button></div><p class="muted" id="authMessage">Use HTTPS and never share your token in chat.</p></section><section class="panel" id="brokerAccount"><div class="broker-kicker">◈ EDGE APEX / PAPER TERMINAL</div><div class="sectionhead"><h2 class="broker-title">Broker command</h2><button class="secondary" id="brokerRefresh" type="button">↻ Refresh</button></div><p class="muted">Actual broker account, open positions and orders. No hypothetical entries or manual journal.</p><div class="cards glance broker-glance"><div class="card"><small>Paper equity</small><strong id="brokerEquity">—</strong></div><div class="card"><small>Buying power</small><strong id="brokerBuyingPower">—</strong></div><div class="card"><small>Positions</small><strong id="brokerPositionCount">—</strong></div></div><p id="brokerStatus" class="muted" role="status">Connect your private token to load Alpaca paper account.</p><div id="brokerPositions"></div><div class="broker-divider"></div><h3>Live open orders</h3><div id="brokerOrders" class="muted">No broker orders loaded.</div><div class="broker-divider"></div><div class="sectionhead"><h3>Execution feed</h3><button class="secondary" id="brokerActivityRefresh" type="button">Refresh activity</button></div><p class="muted">Actual Alpaca paper orders and fills. All order sources are shown and EDGE-created orders are labeled. Realized strategy P&L is not yet verified.</p><div class="cards glance broker-glance"><div class="card"><small>EDGE orders (recent)</small><strong id="brokerEdgeOrderCount">—</strong></div><div class="card"><small>Orders with fills</small><strong id="brokerFillCount">—</strong></div><div class="card"><small>Open unrealized P&L</small><strong id="brokerOpenPnl">—</strong></div></div><p id="brokerActivityStatus" class="muted" role="status">Connect to load actual paper broker activity.</p><div id="brokerActivityRows" class="broker-feed"></div><div class="broker-divider"></div><div class="sectionhead"><h3>Paper trade outcomes</h3><span class="tag">Matched broker fills</span></div>
 <p class="muted">Completed EDGE bracket trades only. Gross paper-fill differences exclude fees and are not overall account returns or a proven edge.</p>
 <div class="cards glance broker-glance"><div class="card"><small>Matched closed trades</small><strong id="brokerMatchedTrades">—</strong></div><div class="card"><small>Matched gross P&amp;L</small><strong id="brokerMatchedPnl">—</strong></div><div class="card"><small>Needs review</small><strong id="brokerReviewCount">—</strong></div></div>
