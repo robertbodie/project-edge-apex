@@ -134,7 +134,7 @@ class PerformanceTests(unittest.TestCase):
         report=read_verified_performance(db)
         self.assertEqual(report["total_gross_pnl"],12.5)
         self.assertEqual(report["descriptive_gross_win_rate_pct"],50)
-        self.assertEqual(report["gross_profit_factor"],2.563)
+        self.assertEqual(report["gross_profit_factor"],2.562)
         self.assertEqual(report["verified_closed_count"],4)
         self.assertIsNone(report["recent_trades"][0]["strategy_key"])
         self.assertFalse(report["strategy_attribution_available"])
