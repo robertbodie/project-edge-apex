@@ -1,0 +1,61 @@
+name: Sentinel stock scan freshness monitor
+
+on:
+  schedule:
+    # Twice hourly; scans are best-effort at minutes 7,22,37,52 UTC.
+    - cron: "13,43 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sentinel-stock-scan-health
+  cancel-in-progress: false
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      SENTINEL_API_URL: \${{ secrets.SENTINEL_API_URL }}
+      SENTINEL_EDGE_TOKEN: \${{ secrets.SENTINEL_EDGE_TOKEN }}
+    steps:
+      - name: Validate configured authenticated endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SENTINEL_API_URL" && test -n "$SENTINEL_EDGE_TOKEN" || { echo "::error::Sentinel secrets missing"; exit 1; }
+          case "$SENTINEL_API_URL" in https://*) ;; *) echo "::error::Only HTTPS endpoints supported"; exit 1 ;; esac
+          SENTINEL_API_URL="\${SENTINEL_API_URL%/}"
+          export SENTINEL_API_URL
+          python -c 'import os,sys,urllib.parse; u=urllib.parse.urlsplit(os.environ["SENTINEL_API_URL"]); valid=u.scheme=="https" and bool(u.hostname) and u.path in ("","/") and not u.query and not u.fragment and not u.username and not u.password; print("Valid HTTPS origin" if valid else "Expected HTTPS origin without /api path"); sys.exit(0 if valid else 1)'
+      - name: Verify recorded stock scan freshness
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="\${SENTINEL_API_URL%/}"
+          curl --fail-with-body --silent --show-error --max-time 45 \
+            --header "X-EDGE-TOKEN: $SENTINEL_EDGE_TOKEN" \
+            --header "Accept: application/json" \
+            --output /tmp/stock-coverage.json \
+            "$base/api/sentinel/stocks/coverage"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          with Path('/tmp/stock-coverage.json').open(encoding='utf-8') as f:
+              d=json.load(f)
+          status=d.get('status')
+          age=d.get('last_scan_age_minutes')
+          completed=d.get('scans_recorded_24h')
+          metadata=d.get('scans_with_coverage_metadata')
+          print('Scan freshness:',status)
+          print('Last successful scan age (minutes):',age)
+          print('Stored runs (24h):',completed)
+          print('Runs with rotation metadata:',metadata)
+          if status!='fresh' or type(age) is not int or age>45:
+              raise SystemExit('::error::Stock research stale or absent; inspect scheduled scan and Render availability')
+          if type(metadata) is not int or metadata<1:
+              raise SystemExit('::error::New rotating stock scan coverage not yet observed')
+          print('Freshness monitor passed (sampled research, not full-market coverage)')
+          PY
