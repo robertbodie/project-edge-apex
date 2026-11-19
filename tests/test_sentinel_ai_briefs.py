@@ -1,4 +1,6 @@
 import unittest
+import json
+import httpx
 from unittest.mock import patch
 from sentinel_ai_briefs import brief_evidence, fallback_brief, enrich_with_ai
 
@@ -20,6 +22,49 @@ class BriefTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict("os.environ",{"GROQ_API_KEY":""}):
             p=await enrich_with_ai({"candidates":[{"symbol":"AAPL","indicators":{}}]})
         self.assertEqual(p["candidates"][0]["research_brief"]["provider"],"deterministic")
+
+
+    async def test_groq_400_json_mode_retries_without_response_format(self):
+        requests = []
+        def handler(request):
+            body = json.loads(request.content)
+            requests.append(body)
+            if len(requests) == 1:
+                return httpx.Response(400, json={"error": {"message": "unsupported response format"}})
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({
+                "summary": "AAPL screened for technical research.",
+                "potential_drivers": "Investigate the recent technical setup.",
+                "risks": "Sampled IEX data may omit trades."
+            })}}]})
+        def factory(**kwargs):
+            return httpx.AsyncClient(transport=httpx.MockTransport(handler), **kwargs)
+        with patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}), patch(
+            "sentinel_ai_briefs.resolve_model", return_value="llama-3.3-70b-versatile"
+        ):
+            result = await enrich_with_ai({"candidates": [{"symbol": "AAPL"}]}, client_factory=factory)
+        self.assertEqual(len(requests), 2)
+        self.assertIn("response_format", requests[0])
+        self.assertNotIn("response_format", requests[1])
+        self.assertEqual(result["candidates"][0]["research_brief"]["provider"], "Groq")
+        self.assertFalse(result["candidates"][0]["research_brief"]["trading_enabled"])
+
+    async def test_groq_second_400_keeps_safe_fallback_and_status(self):
+        requests = []
+        def handler(request):
+            requests.append(json.loads(request.content))
+            return httpx.Response(400, json={"error": {"message": "rejected"}})
+        def factory(**kwargs):
+            return httpx.AsyncClient(transport=httpx.MockTransport(handler), **kwargs)
+        with patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}), patch(
+            "sentinel_ai_briefs.resolve_model", return_value="llama-3.3-70b-versatile"
+        ):
+            result = await enrich_with_ai({"candidates": [{"symbol": "AAPL"}]}, client_factory=factory)
+        brief = result["candidates"][0]["research_brief"]
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(brief["provider"], "deterministic")
+        self.assertEqual(brief["failure_reason"], "groq_bad_request")
+        self.assertEqual(brief["provider_http_status"], 400)
+        self.assertFalse(brief["trading_enabled"])
 
 if __name__=="__main__":
     unittest.main()
