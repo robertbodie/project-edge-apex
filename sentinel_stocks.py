@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 from sentinel_history import connection
 from liquidity_first_discovery import discover_liquidity
 from sentinel_filings import filings as lookup_filings
+from sentinel_ai_briefs import enrich_with_ai
 
 router = APIRouter(prefix="/api/sentinel", tags=["sentinel"])
 log = logging.getLogger("edge-apex.sentinel-stocks")
@@ -97,7 +98,7 @@ async def enrich_candidates(payload, *, lookup=lookup_filings, max_lookups=5):
 async def run_stock_scan():
     try:
         result = await discover_liquidity(limit=12, offset=0, include_no_setup=False)
-        payload = await enrich_candidates(summarize(result))
+        payload = await enrich_with_ai(await enrich_candidates(summarize(result)))
         with connection() as conn:
             with conn.cursor() as cur:
                 cur.execute("""INSERT INTO public.sentinel_stock_scans (payload)
