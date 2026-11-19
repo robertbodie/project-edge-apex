@@ -167,7 +167,13 @@ async def discover_liquidity(
         return {"version": VERSION, "status": "no_eligible_symbols", "analyzed_count": 0,
                 "candidate_count": 0, "snapshot_symbols_requested": 0,
                 "history_requests_attempted": 0, "read_only": True,
-                "trading_enabled": False, "autopilot_enabled": False}
+                "trading_enabled": False, "autopilot_enabled": False,
+                "provider": "alpaca", "historical_feed": "iex",
+                "total_eligible": total, "directory_pages_total": total_pages,
+                "rotation_cycle": cycle_index, "rotation_start_offset": offset,
+                "directory_records_examined": records_examined,
+                "sampled_page_offsets": offsets, "analyzed_symbols": [],
+                "ranked_candidates": [], "failure_count": 0}
 
     # Snapshot API supports multiple symbols in one request; use bounded chunks.
     snapshots = {}
