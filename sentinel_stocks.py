@@ -67,6 +67,7 @@ FORM_EXPLANATIONS = {
 def filing_brief(result):
     """Describe verified SEC filing metadata without inventing the filing's contents."""
     rows = result.get("filings", [])[:5]
+    insider_rows = [row for row in result.get("filings", []) if row.get("form") in ("4", "4/A")][:3]
     return {
         "company": result.get("company"),
         "source": "SEC EDGAR",
@@ -75,6 +76,7 @@ def filing_brief(result):
             "document_url": row["document_url"],
             "meaning": FORM_EXPLANATIONS.get(row["form"], "Public disclosure; read source document."),
         } for row in rows],
+        "ownership_filings": [{"form": row["form"], "filed_at": row["filed_at"], "document_url": row["document_url"]} for row in insider_rows],
         "filing_count_in_90_days": result.get("count", 0),
         "summary": ("Recent public SEC filings found; their contents have not been analyzed."
                     if rows else "No matching SEC filings in the past 90 days."),
@@ -89,7 +91,7 @@ async def enrich_candidates(payload, *, lookup=lookup_filings, max_lookups=5):
         try:
             result = await lookup(ticker=item["symbol"])
             item["sec_research"] = filing_brief(result)
-            item["insider_intelligence"] = summarize_insider_filings(item["sec_research"])
+            item["insider_intelligence"] = summarize_insider_filings({"filings": item["sec_research"].get("ownership_filings", []), "status": item["sec_research"].get("status")})
         except Exception:
             log.warning("SEC metadata unavailable for %s", item.get("symbol"))
             item["sec_research"] = {"status": "unavailable", "filings": [],
