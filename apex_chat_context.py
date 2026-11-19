@@ -172,7 +172,10 @@ async def saved_market_evidence(question, history=(), *, reader=None):
         raw = await asyncio.wait_for(
             asyncio.to_thread(reader or get_persisted_brief), timeout=12
         )
-        return compact_saved_brief(raw), "server_saved"
+        clean = compact_saved_brief(raw)
+        has_scans = bool(clean["stock"]["last_scan_at"]
+                         or clean["crypto"]["last_scan_at"])
+        return clean, "server_saved" if has_scans else "no_scans"
     except Exception:
         log.warning("Apex saved market snapshot unavailable")
         return None, "unavailable"
