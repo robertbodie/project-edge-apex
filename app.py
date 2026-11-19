@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Optional
 from paper_trade_evaluation import PaperFill, evaluate_paper_fills
+from alpaca_paper_broker import paper_broker_snapshot
 from paper_position_lifecycle import open_paper_position, close_paper_position, paper_position_summary, PaperPosition
 
 import httpx
@@ -658,3 +659,39 @@ def close_saved_paper_position(position_id: int, req: ClosePaperPositionRequest,
                     (closed.exit_price,position_id))
     return {"id":position_id,**paper_position_summary(closed),
             "caveat":"Manually entered hypothetical fill; no broker execution."}
+
+
+@app.get("/api/paper-autopilot/status")
+def paper_autopilot_status(authorized: bool = Depends(token_check)):
+    """Read broker paper-account state without exposing credentials or submitting orders."""
+    try:
+        state = paper_broker_snapshot()
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        log.warning("Paper broker status unavailable: %s", type(exc).__name__)
+        raise HTTPException(503, "Alpaca paper broker unavailable") from exc
+    account = state["account"]
+    if not isinstance(account, dict):
+        raise HTTPException(503, "Invalid paper account response")
+    positions = state["positions"]
+    orders = state["open_orders"]
+    if any(not isinstance(item, dict) for item in positions + orders):
+        raise HTTPException(503, "Invalid paper broker exposure")
+    return {
+        "mode": "ALPACA_PAPER", "autopilot_enabled": False,
+        "automatic_order_submission_enabled": False,
+        "equity": account.get("equity"),
+        "buying_power": account.get("buying_power"),
+        "account_status": account.get("status"),
+        "market_open": state["clock"]["is_open"],
+        "paper_positions": [
+            {"symbol": p.get("symbol"), "qty": p.get("qty"),
+             "side": p.get("side"), "market_value": p.get("market_value"),
+             "unrealized_pl": p.get("unrealized_pl")}
+            for p in positions],
+        "paper_open_orders": [
+            {"id": o.get("id"), "client_order_id": o.get("client_order_id"),
+             "symbol": o.get("symbol"), "status": o.get("status"),
+             "side": o.get("side"), "qty": o.get("qty")}
+            for o in orders],
+        "next_step": "Strategy runner and authoritative daily-loss accounting are required before auto-execution.",
+    }
