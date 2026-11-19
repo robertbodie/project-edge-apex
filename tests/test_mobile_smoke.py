@@ -172,6 +172,25 @@ class MobileSmokeTests(unittest.TestCase):
         self.assertNotIn("sessionStorage",self.js)
         self.assertNotIn("localStorage",self.js)
 
+    def test_auto_recovery_is_opt_in_to_authenticated_staleness(self):
+        self.assertIn("apexRecoveryStatus",self.parser.ids)
+        self.assertIn("requestApexStaleRecovery()",self.js)
+        self.assertIn("'/api/sentinel/recovery'",self.js)
+        self.assertIn("Date.now()-apexRecoveryLast<15*60000",self.js)
+        self.assertIn("stock.status==='saved_scan'&&crypto.status==='saved_scan'",self.js)
+        self.assertIn("Background research recovery queued",self.js)
+        self.assertIn("Results appear only after verified scans are saved",self.js)
+        self.assertNotIn("broker_orders_submitted",self.js[self.js.index("async function requestApexStaleRecovery"):self.js.index("let apexBriefLast=")])
+
+    def test_ops_dry_run_workflow_checks_paper_only_host_first(self):
+        source=Path(".github/workflows/paper-autopilot-dry-run.yml").read_text()
+        self.assertIn("SENTINEL_API_URL",source)
+        self.assertIn("SENTINEL_EDGE_TOKEN",source)
+        self.assertIn("/api/health",source)
+        self.assertIn("/api/paper-autopilot/run",source)
+        self.assertIn("paper_orders_submitted",source)
+        self.assertIn("Dry-run route missing",source)
+
     def test_no_token_persistence_in_browser_storage(self):
         self.assertNotIn("localStorage", self.js)
         self.assertNotIn("sessionStorage", self.js)
