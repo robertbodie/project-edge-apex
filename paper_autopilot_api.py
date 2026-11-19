@@ -6,6 +6,7 @@ cash-flow verification and strategy authorization are implemented.
 from fastapi import APIRouter, HTTPException
 from paper_autopilot_cycle import run_paper_cycle
 from paper_autopilot_readiness import readiness_report
+from paper_experimental_tick import experimental_paper_tick
 
 router=APIRouter(prefix="/api/paper-autopilot",tags=["paper-autopilot"])
 
@@ -29,3 +30,13 @@ async def run_autopilot_dry_run():
 async def paper_autopilot_readiness():
     """Conservative operational checklist; no claim of verified deployment."""
     return readiness_report()
+
+
+@router.post("/experimental-tick")
+async def paper_experimental_tick_endpoint():
+    """Opt-in paper-only experimental execution, protected by EDGE token."""
+    from app import database_connection
+    try:
+        return await experimental_paper_tick(connection_factory=database_connection)
+    except Exception as exc:
+        raise HTTPException(status_code=503,detail="Experimental paper tick failed; reconcile broker orders") from exc
