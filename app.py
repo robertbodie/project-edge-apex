@@ -271,7 +271,11 @@ def home():
     file = BASE_DIR / "static" / "index.html"
     if not file.is_file():
         raise HTTPException(503, "Dashboard HTML missing")
-    return FileResponse(file, media_type="text/html")
+    # iOS installed PWAs must not silently pin yesterday's app shell.
+    # Offline fallback remains inside the versioned service worker.
+    return FileResponse(file, media_type="text/html",
+                        headers={"Cache-Control": "no-store, max-age=0",
+                                 "Pragma": "no-cache"})
 
 
 # Add these imports near the top of app.py:
@@ -288,7 +292,10 @@ def pwa_icon():
 
 @app.get('/sw.js', include_in_schema=False)
 def pwa_service_worker():
-    return FileResponse(BASE_DIR / 'static' / 'sw.js', media_type='text/javascript', headers={'Service-Worker-Allowed':'/'})
+    return FileResponse(BASE_DIR / 'static' / 'sw.js',
+                        media_type='text/javascript',
+                        headers={'Service-Worker-Allowed': '/',
+                                 'Cache-Control': 'no-store, max-age=0'})
 
 
 @app.get("/api/health")
