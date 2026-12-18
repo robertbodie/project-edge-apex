@@ -172,6 +172,13 @@ class MobileSmokeTests(unittest.TestCase):
         self.assertNotIn("sessionStorage",self.js)
         self.assertNotIn("localStorage",self.js)
 
+    def test_recovery_script_has_one_shared_state_declaration(self):
+        # Duplicate top-level let declarations crash all of Apex AI on iPhone.
+        self.assertEqual(
+            self.js.count("let apexRecoveryLast=0,apexRecoveryPending=false;"), 1)
+        self.assertIn("async function requestApexStaleRecovery()",self.js)
+        self.assertIn("function updateApexPulseSource(kind,source)",self.js)
+
     def test_research_pulse_is_always_above_all_apex_subtabs(self):
         ids=set(self.parser.ids)
         for target in ("apexPulseState", "apexPulseStocks",
