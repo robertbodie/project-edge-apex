@@ -172,6 +172,42 @@ class MobileSmokeTests(unittest.TestCase):
         self.assertNotIn("sessionStorage",self.js)
         self.assertNotIn("localStorage",self.js)
 
+    def test_recovery_script_has_one_shared_state_declaration(self):
+        # Duplicate top-level let declarations crash all of Apex AI on iPhone.
+        self.assertEqual(
+            self.js.count("let apexRecoveryLast=0,apexRecoveryPending=false;"), 1)
+        self.assertIn("async function requestApexStaleRecovery()",self.js)
+        self.assertIn("function updateApexPulseSource(kind,source)",self.js)
+
+    def test_research_pulse_is_always_above_all_apex_subtabs(self):
+        ids=set(self.parser.ids)
+        for target in ("apexPulseState", "apexPulseStocks",
+                       "apexPulseCrypto", "apexPulseStockTime",
+                       "apexPulseCryptoTime", "apexPulseCheck",
+                       "apexRecoveryStatus"):
+            self.assertIn(target,ids)
+        pulse=self.html.index('class="apex-data-pulse"')
+        home=self.html.index('id="apexHomePane"')
+        self.assertLess(pulse,home)
+        self.assertIn("updateApexPulseSource('stock',stock)",self.js)
+        self.assertIn("updateApexPulseSource('crypto',crypto)",self.js)
+        self.assertIn("stock.status==='saved_scan'",self.js)
+        self.assertIn("source.status==='stale'",self.js)
+        self.assertIn("if(!token){showView('connection');return}",self.js)
+        self.assertIn("void refreshApexBrief(true)",self.js)
+        self.assertIn("scheduleApexRecoveryFollowup()",self.js)
+        self.assertIn("Results appear only after verified scans are saved",self.js)
+
+    def test_ios_app_shell_revalidates_after_deployment(self):
+        app=Path("app.py").read_text(encoding="utf-8")
+        sw=Path("static/sw.js").read_text(encoding="utf-8")
+        self.assertIn('headers={"Cache-Control": "no-store, max-age=0"',app)
+        self.assertIn("'Service-Worker-Allowed': '/'",app)
+        self.assertIn("const CACHE='edge-apex-shell-v2'",sw)
+        self.assertIn("fetch(e.request,{cache:'no-store'})",sw)
+        self.assertIn("caches.match(e.request)",sw)
+        self.assertIn("u.pathname.startsWith('/api/')",sw)
+
     def test_auto_recovery_is_opt_in_to_authenticated_staleness(self):
         self.assertIn("apexRecoveryStatus",self.parser.ids)
         self.assertIn("requestApexStaleRecovery()",self.js)

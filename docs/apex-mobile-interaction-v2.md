@@ -66,3 +66,31 @@ DOM/regression tests. Manually inspect on iPhone Safari and installed PWA:
 
 This is a UX improvement, not a claim that Render has deployed the new
 version or that stale production market sources are fixed.
+
+## Research Pulse hotfix and reactivation verification
+
+Apex AI now shows an always-visible **Research pulse** directly below the
+For you / Markets / Ask Apex controls. It independently renders each stock
+and crypto saved-scan timestamp, source status and analyzed count. **Check
+latest** reads the saved research now; when authenticated and stale it may
+also queue an existing research-only recovery attempt behind the PostgreSQL
+15-minute cooldown. Queueing is not a successful scan: saved timestamps
+must actually advance before a badge says data is current.
+
+A queued recovery causes bounded re-reads of stored research after
+16, 40 and 75 seconds while the app remains visible; those reads never
+submit brokerage orders or re-trigger the full provider scanner. This avoids
+the November 19 issue where successful recovered stock and crypto scans
+were effectively invisible in the For you screen.
+
+The HTML app-shell response and `sw.js` are now served with `no-store`.
+The service-worker cache key is bumped to v2 so an iOS Home Screen PWA
+can update its shell. No authenticated `/api/` response or EDGE token is
+cached. An iOS PWA still must reload/reconnect its in-memory token.
+
+**GitHub reactivation check (Dec 18, 2026):** After GitHub restored the
+account, verify new PR Actions jobs actually acquire runners and execute
+tests. The previous November 19 job failed within seconds with no step
+records or retrievable logs; do not infer an application test failure from
+that obsolete result. The test gate should run Python unit tests, mobile
+DOM checks and JavaScript syntax before merging PR #138.
