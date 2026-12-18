@@ -528,7 +528,7 @@ $('apexPulseCheck').addEventListener('click',()=>{
   $('apexPulseState').textContent='Checking saved scans…';
   void refreshApexBrief(true);
 });
-let apexRecoveryLast=0,apexRecoveryPending=false;
+
 async function requestApexStaleRecovery(){
   if(!token||apexRecoveryPending||Date.now()-apexRecoveryLast<15*60000)return;
   // Stale data is a real blocker. POST requests bounded source recovery;
