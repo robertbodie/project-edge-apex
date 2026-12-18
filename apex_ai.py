@@ -311,7 +311,7 @@ async def chat(request: ChatRequest):
             response = await client.post(
                 "https://api.groq.com/openai/v1/chat/completions",
                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
-                json={"model": selected_model, "messages": messages, "max_completion_tokens": 650},
+                json={"model": selected_model, "messages": messages, "max_completion_tokens": 4096 if selected_model.startswith("openai/gpt-oss-") else 1200},
             )
         if response.status_code != 200:
             # Only surface generic, actionable categories. Never expose upstream
